@@ -48,7 +48,7 @@ export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCre
 }) {
   const navigate = useNavigate();
   const [h, setH] = useState(init.header);
-  const [rows, setRows] = useState(init.rows);
+  const [rows, setRows] = useState(() => init.rows.map((r) => (r.total_amount === 0 && r.quantity * r.rate > 0 ? recalc(r, init.header.tax_type) : r)));
   const [totals, setTotals] = useState(init.totals);
   const [removed, setRemoved] = useState<string[]>([]);
   const [touched, setTouched] = useState<Set<string>>(new Set());
@@ -58,7 +58,12 @@ export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCre
 
   const touch = (k: string) => setTouched((s) => new Set(s).add(k));
   const lowH = (k: string) => (init.headerConf[k] ?? 100) < LOW_CONFIDENCE && !touched.has(`h.${k}`);
-  const lowR = (r: Row, k: string) => (r.conf[k] ?? 100) < LOW_CONFIDENCE && !touched.has(`${r.key}.${k}`);
+  const lowR = (r: Row, k: string) => {
+    const c = r.conf[k] ?? 100;
+    const v = (r as unknown as Record<string, unknown>)[k];
+    if (c === 0 && (v === 0 || v == null)) return false; // simply not printed on the bill
+    return c < LOW_CONFIDENCE && !touched.has(`${r.key}.${k}`);
+  };
 
   const setRow = (key: string, patch: Partial<Row>, field?: string, recompute = true) => {
     setDirty(true);
