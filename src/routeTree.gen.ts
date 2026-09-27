@@ -26,6 +26,9 @@ import { Route as AuthenticatedPurchasesIndexRouteImport } from './routes/_authe
 import { Route as AuthenticatedPurchasesPurchaseIdRouteImport } from './routes/_authenticated/purchases.$purchaseId'
 import { Route as AuthenticatedSuppliersIndexRouteImport } from './routes/_authenticated/suppliers.index'
 import { Route as AuthenticatedSuppliersSupplierIdRouteImport } from './routes/_authenticated/suppliers.$supplierId'
+import { Route as ApiPublicTallyBridgeHeartbeatRouteImport } from './routes/api/public/tally-bridge/heartbeat'
+import { Route as ApiPublicTallyBridgeJobsRouteImport } from './routes/api/public/tally-bridge/jobs'
+import { Route as ApiPublicTallyBridgeResultRouteImport } from './routes/api/public/tally-bridge/result'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -117,6 +120,24 @@ const AuthenticatedSuppliersSupplierIdRoute =
     path: '/suppliers/$supplierId',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const ApiPublicTallyBridgeHeartbeatRoute =
+  ApiPublicTallyBridgeHeartbeatRouteImport.update({
+    id: '/api/public/tally-bridge/heartbeat',
+    path: '/api/public/tally-bridge/heartbeat',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicTallyBridgeJobsRoute =
+  ApiPublicTallyBridgeJobsRouteImport.update({
+    id: '/api/public/tally-bridge/jobs',
+    path: '/api/public/tally-bridge/jobs',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicTallyBridgeResultRoute =
+  ApiPublicTallyBridgeResultRouteImport.update({
+    id: '/api/public/tally-bridge/result',
+    path: '/api/public/tally-bridge/result',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -135,6 +156,9 @@ export interface FileRoutesByFullPath {
   '/products/': typeof AuthenticatedProductsIndexRoute
   '/purchases/': typeof AuthenticatedPurchasesIndexRoute
   '/suppliers/': typeof AuthenticatedSuppliersIndexRoute
+  '/api/public/tally-bridge/heartbeat': typeof ApiPublicTallyBridgeHeartbeatRoute
+  '/api/public/tally-bridge/jobs': typeof ApiPublicTallyBridgeJobsRoute
+  '/api/public/tally-bridge/result': typeof ApiPublicTallyBridgeResultRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -153,6 +177,9 @@ export interface FileRoutesByTo {
   '/products': typeof AuthenticatedProductsIndexRoute
   '/purchases': typeof AuthenticatedPurchasesIndexRoute
   '/suppliers': typeof AuthenticatedSuppliersIndexRoute
+  '/api/public/tally-bridge/heartbeat': typeof ApiPublicTallyBridgeHeartbeatRoute
+  '/api/public/tally-bridge/jobs': typeof ApiPublicTallyBridgeJobsRoute
+  '/api/public/tally-bridge/result': typeof ApiPublicTallyBridgeResultRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -173,6 +200,9 @@ export interface FileRoutesById {
   '/_authenticated/products/': typeof AuthenticatedProductsIndexRoute
   '/_authenticated/purchases/': typeof AuthenticatedPurchasesIndexRoute
   '/_authenticated/suppliers/': typeof AuthenticatedSuppliersIndexRoute
+  '/api/public/tally-bridge/heartbeat': typeof ApiPublicTallyBridgeHeartbeatRoute
+  '/api/public/tally-bridge/jobs': typeof ApiPublicTallyBridgeJobsRoute
+  '/api/public/tally-bridge/result': typeof ApiPublicTallyBridgeResultRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -193,6 +223,9 @@ export interface FileRouteTypes {
     | '/products/'
     | '/purchases/'
     | '/suppliers/'
+    | '/api/public/tally-bridge/heartbeat'
+    | '/api/public/tally-bridge/jobs'
+    | '/api/public/tally-bridge/result'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -211,6 +244,9 @@ export interface FileRouteTypes {
     | '/products'
     | '/purchases'
     | '/suppliers'
+    | '/api/public/tally-bridge/heartbeat'
+    | '/api/public/tally-bridge/jobs'
+    | '/api/public/tally-bridge/result'
   id:
     | '__root__'
     | '/'
@@ -230,6 +266,9 @@ export interface FileRouteTypes {
     | '/_authenticated/products/'
     | '/_authenticated/purchases/'
     | '/_authenticated/suppliers/'
+    | '/api/public/tally-bridge/heartbeat'
+    | '/api/public/tally-bridge/jobs'
+    | '/api/public/tally-bridge/result'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -239,6 +278,9 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignupRoute: typeof SignupRoute
+  ApiPublicTallyBridgeHeartbeatRoute: typeof ApiPublicTallyBridgeHeartbeatRoute
+  ApiPublicTallyBridgeJobsRoute: typeof ApiPublicTallyBridgeJobsRoute
+  ApiPublicTallyBridgeResultRoute: typeof ApiPublicTallyBridgeResultRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -362,6 +404,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSuppliersSupplierIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/public/tally-bridge/heartbeat': {
+      id: '/api/public/tally-bridge/heartbeat'
+      path: '/api/public/tally-bridge/heartbeat'
+      fullPath: '/api/public/tally-bridge/heartbeat'
+      preLoaderRoute: typeof ApiPublicTallyBridgeHeartbeatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/tally-bridge/jobs': {
+      id: '/api/public/tally-bridge/jobs'
+      path: '/api/public/tally-bridge/jobs'
+      fullPath: '/api/public/tally-bridge/jobs'
+      preLoaderRoute: typeof ApiPublicTallyBridgeJobsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/tally-bridge/result': {
+      id: '/api/public/tally-bridge/result'
+      path: '/api/public/tally-bridge/result'
+      fullPath: '/api/public/tally-bridge/result'
+      preLoaderRoute: typeof ApiPublicTallyBridgeResultRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -403,6 +466,9 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignupRoute: SignupRoute,
+  ApiPublicTallyBridgeHeartbeatRoute: ApiPublicTallyBridgeHeartbeatRoute,
+  ApiPublicTallyBridgeJobsRoute: ApiPublicTallyBridgeJobsRoute,
+  ApiPublicTallyBridgeResultRoute: ApiPublicTallyBridgeResultRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
