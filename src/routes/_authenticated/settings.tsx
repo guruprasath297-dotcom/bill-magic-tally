@@ -46,7 +46,7 @@ function SettingsPage() {
     setBusy(true);
     const { error } = await supabase.from("companies").update({ ...f, gstin: f.gstin.trim().toUpperCase() || null }).eq("id", c.id);
     setBusy(false);
-    if (error) return toast.error(error.message);
+    if (error) { toast.error(error.message); return; }
     toast.success("Company details saved.");
     qc.invalidateQueries({ queryKey: ["membership"] });
   }

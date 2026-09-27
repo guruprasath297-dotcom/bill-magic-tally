@@ -43,7 +43,7 @@ export const membershipQuery = queryOptions({
     return {
       userId: user.id,
       email: user.email ?? null,
-      fullName: profile?.full_name ?? (user.user_metadata?.full_name as string | undefined) ?? null,
+      fullName: profile?.full_name ?? (user.user_metadata?.["full_name"] as string | undefined) ?? null,
       company,
       roles,
     };

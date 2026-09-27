@@ -44,7 +44,7 @@ export function CompanySetup({ defaultName }: { defaultName: string | null }) {
       _full_name: f.full_name,
     });
     setBusy(false);
-    if (error) return toast.error(error.message);
+    if (error) { toast.error(error.message); return; }
     toast.success("Company created.");
     qc.invalidateQueries({ queryKey: ["membership"] });
   }
