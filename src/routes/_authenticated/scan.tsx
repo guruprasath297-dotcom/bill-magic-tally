@@ -17,6 +17,10 @@ import {
   type CapturedPage,
 } from "@/lib/capture";
 import { createDraftFromPages } from "@/lib/purchase-upload";
+import { useServerFn } from "@tanstack/react-start";
+import { useNavigate } from "@tanstack/react-router";
+import { processPurchaseInvoice } from "@/lib/invoice-processing.functions";
+import { ProcessingPanel } from "@/components/scan/processing-panel";
 import { APP_NAME } from "@/lib/app-config";
 
 export const Route = createFileRoute("/_authenticated/scan")({
@@ -34,6 +38,9 @@ export const Route = createFileRoute("/_authenticated/scan")({
 function ScanPage() {
   const { data: m } = useMembership();
   const qc = useQueryClient();
+  const processAI = useServerFn(processPurchaseInvoice);
+  const navigate = useNavigate();
+  const [aiStage, setAiStage] = useState<number | null>(null);
   const canWrite = !!m?.roles.some((r) => r !== "VIEWER");
   const [pages, setPages] = useState<CapturedPage[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -164,6 +171,16 @@ function ScanPage() {
       qc.invalidateQueries({ queryKey: ["purchases"] });
       qc.invalidateQueries({ queryKey: ["dashboard-stats"] });
       toast.success("Bill uploaded successfully.");
+      setUploading(null);
+      setAiStage(1);
+      try {
+        const r = await processAI({ data: { purchaseId: id } });
+        if (r.ok) toast.success("Bill details read. Please verify.");
+        else toast.error(r.error);
+      } catch (err) { toast.error((err as Error).message); }
+      setAiStage(null);
+      qc.invalidateQueries({ queryKey: ["purchases"] });
+      navigate({ to: "/purchases/$purchaseId", params: { purchaseId: id } });
     } catch (e) {
       setErrors([(e as Error).message]);
       toast.error((e as Error).message);
@@ -199,11 +216,13 @@ function ScanPage() {
           <CheckCircle2 className="h-4 w-4 text-primary" />
           <AlertTitle>Bill uploaded successfully.</AlertTitle>
           <AlertDescription>
-            AI processing will be available in the next phase. It's saved as a draft in{" "}
-            <Link to="/purchases" className="font-medium text-primary underline-offset-4 hover:underline">Purchases</Link>.
+            Opening it for verification… You can also find it in{" "}
+            <Link to="/purchases/$purchaseId" params={{ purchaseId: doneId }} className="font-medium text-primary underline-offset-4 hover:underline">Purchases</Link>.
           </AlertDescription>
         </Alert>
       )}
+
+      {(uploading || aiStage !== null) && <ProcessingPanel stage={uploading ? 0 : aiStage ?? 1} aiRunning={aiStage !== null} />}
 
       {errors.length > 0 && (
         <Alert variant="destructive">
