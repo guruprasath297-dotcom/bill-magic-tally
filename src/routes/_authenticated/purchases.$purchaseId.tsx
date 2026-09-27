@@ -106,7 +106,7 @@ function PurchaseDetail() {
       ...(["supplier_name", "supplier_gstin", "invoice_number", "invoice_date", "due_date"] as const).map((k) => [k, ex?.ai?.[k]?.confidence ?? 100]),
       ...Object.entries(ex?.ai?.totals ?? {}).map(([k, f]) => [`t.${k}`, f.confidence]),
     ]),
-    extracted: { supplier_name: (ex?.ai?.supplier_name?.value as string | null) ?? null, gstin: ex?.supplier_gstin ?? null },
+    extracted: { supplier_name: (ex?.ai?.["supplier_name"]?.value as string | null) ?? null, gstin: ex?.supplier_gstin ?? null },
     supplierHint: ex?.supplier_match ? { supplier_id: ex.supplier_match.supplier_id, name: ex.supplier_match.name, method: ex.supplier_match.method } : null,
   } : null;
 

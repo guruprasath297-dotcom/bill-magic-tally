@@ -71,9 +71,9 @@ export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCre
 
   async function createSupplier() {
     const name = init.extracted.supplier_name?.trim();
-    if (!name) return toast.error("No supplier name on the bill. Add the supplier from the Suppliers page.");
+    if (!name) { toast.error("No supplier name on the bill. Add the supplier from the Suppliers page."); return; }
     const { data, error } = await supabase.from("suppliers").insert({ company_id: init.companyId, name, gstin: init.extracted.gstin }).select("id").single();
-    if (error) return toast.error(error.code === "23505" ? "A supplier with this GSTIN already exists." : error.message);
+    if (error) { toast.error(error.code === "23505" ? "A supplier with this GSTIN already exists." : error.message); return; }
     await onSupplierCreated();
     setH((x) => ({ ...x, supplier_id: data.id })); setDirty(true);
     toast.success("Supplier created.");
@@ -120,7 +120,7 @@ export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCre
 
   async function confirm(allowDuplicate: boolean) {
     const err = validate();
-    if (err) return toast.error(err);
+    if (err) { toast.error(err); return; }
     setBusy(true);
     try {
       await save(true);
