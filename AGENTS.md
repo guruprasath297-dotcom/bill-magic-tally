@@ -16,3 +16,4 @@
 - App name lives in `src/lib/app-config.ts`; why: brief wants it easy to rename.
 - Bill files go in private bucket `purchase-invoices` at `company/<company_id>/purchases/<purchase_id>/`, one `purchase_invoice_files` row per page; why: storage RLS checks folder 1 = company, folder 2 = company id.
 - AI bill reading runs in server function `processPurchaseInvoice` (Responses API, strict JSON schema, zod-validated, one retry, logged to `ai_processing_logs`); why: keeps the AI key server-side and never saves unvalidated AI text.
+- Purchase confirmation and cancellation run in database functions `confirm_purchase` / `cancel_purchase` (caller permissions apply, one transaction); why: stock and its movement record must never get out of sync.
