@@ -53,6 +53,7 @@ export async function createDraftFromPages(companyId: string, pages: CapturedPag
       .update({ source_image_url: firstImage, source_pdf_url: firstPdf })
       .eq("id", inv.id);
     if (updErr) throw updErr;
+    await supabase.from("audit_logs").insert({ company_id: companyId, action: "BILL_UPLOADED", entity_type: "purchase", entity_id: inv.id, metadata: { pages: rows.length } });
     return inv.id;
   } catch (e) {
     if (uploaded.length) await supabase.storage.from(BUCKET).remove(uploaded).catch(() => {});
