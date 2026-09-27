@@ -6,5 +6,6 @@
 - [x] Phase 4: AI bill reading, checks, supplier/product matching, AI log
 - [x] Phase 5: verification editor, duplicate check, confirm + stock movements, purchase history, audit log
 - [x] Phase 6: Tally settings, test connection (honest), sync queue, adapter (JSON/JSONEx/XML), idempotency, masters tables
-- [ ] Next phase: Windows Tally Bridge (waiting for go-ahead)
+- [x] Phase 7: bridge registration/revoke, heartbeat, job fetch, result reporting, retry (cloud side)
+- [ ] Next phase: the Windows Tally Bridge app itself (waiting for go-ahead)
 - [ ] Later: TallyPrime connection, reports

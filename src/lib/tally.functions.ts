@@ -32,7 +32,7 @@ export const testTallyConnection = createServerFn({ method: "POST" })
     if (!b || !isBridgeOnline({ bridge_last_seen_at: b.last_heartbeat_at })) return { ok: false as const, message: "Windows Tally Bridge is not connected." };
     if (b.status === "ERROR") return { ok: false as const, message: `Bridge "${b.name}" reported an error: ${b.last_error ?? "unknown"}` };
     if (b.status === "TALLY_NOT_RUNNING") return { ok: false as const, message: `Bridge "${b.name}" is online, but TallyPrime is not running.` };
-    return { ok: true as const, message: `Bridge "${b.name}" is online and TallyPrime${b.tally_version ? ` ${b.tally_version}` : ""} is running${b.tally_company ? ` with company "${b.tally_company}"` : ""}.` };
+    return { ok: true as const, message: `Bridge "${b.name}" is online and Tally${b.tally_version ? ` (${b.tally_version})` : ""} is running${b.tally_company ? ` with company "${b.tally_company}"` : ""}.` };
   });
 
 /** Creates a bridge and returns its token ONCE. Only the hash is stored. */
