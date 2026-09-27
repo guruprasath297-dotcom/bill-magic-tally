@@ -15,3 +15,4 @@
 - New users create their company via the `create_company_for_user` RPC on first sign-in (no auth.users triggers); why: auth schema is off-limits.
 - App name lives in `src/lib/app-config.ts`; why: brief wants it easy to rename.
 - Bill files go in private bucket `purchase-invoices` at `company/<company_id>/purchases/<purchase_id>/`, one `purchase_invoice_files` row per page; why: storage RLS checks folder 1 = company, folder 2 = company id.
+- AI bill reading runs in server function `processPurchaseInvoice` (Responses API, strict JSON schema, zod-validated, one retry, logged to `ai_processing_logs`); why: keeps the AI key server-side and never saves unvalidated AI text.

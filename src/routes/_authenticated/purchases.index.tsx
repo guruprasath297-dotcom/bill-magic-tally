@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ReceiptText } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatINR } from "@/lib/company";
 import { APP_NAME } from "@/lib/app-config";
 
-export const Route = createFileRoute("/_authenticated/purchases")({
+export const Route = createFileRoute("/_authenticated/purchases/")({
   head: () => ({
     meta: [
       { title: `Purchases — ${APP_NAME}` },
@@ -22,6 +22,7 @@ export const Route = createFileRoute("/_authenticated/purchases")({
 });
 
 function Purchases() {
+  const navigate = useNavigate();
   const { data, isLoading } = useQuery({
     queryKey: ["purchases"],
     queryFn: async () => {
@@ -46,12 +47,12 @@ function Purchases() {
             <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Invoice</TableHead><TableHead>Supplier</TableHead><TableHead className="text-right">Total</TableHead><TableHead>Status</TableHead><TableHead>Tally</TableHead></TableRow></TableHeader>
             <TableBody>
               {data.map((p) => (
-                <TableRow key={p.id}>
+                <TableRow key={p.id} className="cursor-pointer" onClick={() => navigate({ to: "/purchases/$purchaseId", params: { purchaseId: p.id } })}>
                   <TableCell>{p.invoice_date ?? "—"}</TableCell>
                   <TableCell>{p.invoice_number ?? "—"}</TableCell>
                   <TableCell>{(p.suppliers as { name: string } | null)?.name ?? "—"}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatINR(Number(p.grand_total))}</TableCell>
-                  <TableCell><Badge variant="secondary">{p.status}</Badge></TableCell>
+                  <TableCell><Badge variant={p.status === "AI_PROCESSING_FAILED" ? "destructive" : "secondary"}>{p.status.replace(/_/g, " ")}</Badge></TableCell>
                   <TableCell><Badge variant="outline">{p.tally_status}</Badge></TableCell>
                 </TableRow>
               ))}

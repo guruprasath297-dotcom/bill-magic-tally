@@ -14,6 +14,66 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_processing_logs: {
+        Row: {
+          attempts: number
+          company_id: string
+          created_at: string
+          created_by: string | null
+          error: string | null
+          extraction_result: Json | null
+          id: string
+          model: string
+          processing_ms: number | null
+          provider: string
+          purchase_id: string
+          status: string
+        }
+        Insert: {
+          attempts?: number
+          company_id: string
+          created_at?: string
+          created_by?: string | null
+          error?: string | null
+          extraction_result?: Json | null
+          id?: string
+          model: string
+          processing_ms?: number | null
+          provider: string
+          purchase_id: string
+          status: string
+        }
+        Update: {
+          attempts?: number
+          company_id?: string
+          created_at?: string
+          created_by?: string | null
+          error?: string | null
+          extraction_result?: Json | null
+          id?: string
+          model?: string
+          processing_ms?: number | null
+          provider?: string
+          purchase_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ai_processing_logs_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ai_processing_logs_purchase_id_fkey"
+            columns: ["purchase_id"]
+            isOneToOne: false
+            referencedRelation: "purchase_invoices"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       audit_logs: {
         Row: {
           action: string
@@ -305,6 +365,7 @@ export type Database = {
       }
       purchase_invoices: {
         Row: {
+          ai_processed_at: string | null
           cess: number
           cgst: number
           company_id: string
@@ -312,6 +373,7 @@ export type Database = {
           created_by: string | null
           discount: number
           due_date: string | null
+          extraction: Json | null
           grand_total: number
           id: string
           igst: number
@@ -330,6 +392,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          ai_processed_at?: string | null
           cess?: number
           cgst?: number
           company_id: string
@@ -337,6 +400,7 @@ export type Database = {
           created_by?: string | null
           discount?: number
           due_date?: string | null
+          extraction?: Json | null
           grand_total?: number
           id?: string
           igst?: number
@@ -355,6 +419,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          ai_processed_at?: string | null
           cess?: number
           cgst?: number
           company_id?: string
@@ -362,6 +427,7 @@ export type Database = {
           created_by?: string | null
           discount?: number
           due_date?: string | null
+          extraction?: Json | null
           grand_total?: number
           id?: string
           igst?: number
@@ -404,11 +470,16 @@ export type Database = {
           created_at: string
           discount_amount: number
           discount_percent: number
+          field_confidence: Json | null
           free_quantity: number
           gst_percent: number
+          hsn: string | null
           id: string
           igst_amount: number
+          line_number: number | null
           manually_verified: boolean
+          match_method: string | null
+          match_status: string | null
           product_id: string | null
           purchase_id: string
           quantity: number
@@ -418,6 +489,7 @@ export type Database = {
           taxable_amount: number
           total_amount: number
           unit: string | null
+          unit_extracted: string | null
         }
         Insert: {
           ai_confidence?: number | null
@@ -426,11 +498,16 @@ export type Database = {
           created_at?: string
           discount_amount?: number
           discount_percent?: number
+          field_confidence?: Json | null
           free_quantity?: number
           gst_percent?: number
+          hsn?: string | null
           id?: string
           igst_amount?: number
+          line_number?: number | null
           manually_verified?: boolean
+          match_method?: string | null
+          match_status?: string | null
           product_id?: string | null
           purchase_id: string
           quantity?: number
@@ -440,6 +517,7 @@ export type Database = {
           taxable_amount?: number
           total_amount?: number
           unit?: string | null
+          unit_extracted?: string | null
         }
         Update: {
           ai_confidence?: number | null
@@ -448,11 +526,16 @@ export type Database = {
           created_at?: string
           discount_amount?: number
           discount_percent?: number
+          field_confidence?: Json | null
           free_quantity?: number
           gst_percent?: number
+          hsn?: string | null
           id?: string
           igst_amount?: number
+          line_number?: number | null
           manually_verified?: boolean
+          match_method?: string | null
+          match_status?: string | null
           product_id?: string | null
           purchase_id?: string
           quantity?: number
@@ -462,6 +545,7 @@ export type Database = {
           taxable_amount?: number
           total_amount?: number
           unit?: string | null
+          unit_extracted?: string | null
         }
         Relationships: [
           {
