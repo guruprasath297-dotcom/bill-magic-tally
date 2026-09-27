@@ -5,6 +5,7 @@ import { AI_MODEL, AI_PROVIDER, GatewayError, extractInvoice, type Extraction } 
 import { calculate, normalizeName, similarity } from "./invoice-checks";
 
 const BUCKET = "purchase-invoices";
+const isoDate = (d: string | null) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)) ? d : null);
 
 export const processPurchaseInvoice = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -137,7 +138,7 @@ export const processPurchaseInvoice = createServerFn({ method: "POST" })
     const extraction = { ai: x, supplier_match: supplierMatch, supplier_gstin: gstin, validation: check };
     const { error: upErr } = await sb.from("purchase_invoices").update({
       status: "PENDING_REVIEW", supplier_id: supplierId, invoice_number: x.invoice_number.value,
-      invoice_date: x.invoice_date.value, due_date: x.due_date.value,
+      invoice_date: isoDate(x.invoice_date.value), due_date: isoDate(x.due_date.value),
       subtotal: v(T.subtotal) ?? 0, discount: v(T.discount) ?? 0, taxable_amount: v(T.taxable_amount) ?? 0,
       cgst: v(T.cgst) ?? 0, sgst: v(T.sgst) ?? 0, igst: v(T.igst) ?? 0, cess: v(T.cess) ?? 0,
       round_off: v(T.round_off) ?? 0, grand_total: v(T.grand_total) ?? 0,

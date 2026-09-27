@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatINR } from "@/lib/company";
 import { APP_NAME } from "@/lib/app-config";
 
-export const Route = createFileRoute("/_authenticated/purchases")({
+export const Route = createFileRoute("/_authenticated/purchases/")({
   head: () => ({
     meta: [
       { title: `Purchases — ${APP_NAME}` },
