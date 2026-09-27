@@ -1077,8 +1077,6 @@ export type Database = {
         }
         Returns: boolean
       }
-      register_tally_bridge: { Args: { _name: string }; Returns: Json }
-      revoke_tally_bridge: { Args: { _bridge: string }; Returns: undefined }
     }
     Enums: {
       app_role: "SUPER_ADMIN" | "ADMIN" | "ACCOUNTANT" | "STAFF" | "VIEWER"
