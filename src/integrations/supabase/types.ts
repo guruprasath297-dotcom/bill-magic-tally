@@ -14,7 +14,45 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      purchase_entries: {
+        Row: {
+          created_at: string
+          currency: string
+          details: Json
+          gross_total: number
+          id: string
+          invoice_date: string | null
+          invoice_number: string
+          supplier_name: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          currency?: string
+          details?: Json
+          gross_total?: number
+          id?: string
+          invoice_date?: string | null
+          invoice_number?: string
+          supplier_name?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          currency?: string
+          details?: Json
+          gross_total?: number
+          id?: string
+          invoice_date?: string | null
+          invoice_number?: string
+          supplier_name?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
