@@ -1,0 +1,11 @@
+CREATE INDEX IF NOT EXISTS purchase_invoices_company_created_idx ON public.purchase_invoices(company_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS purchase_invoices_company_status_idx ON public.purchase_invoices(company_id, status);
+CREATE INDEX IF NOT EXISTS purchase_invoices_company_tally_idx ON public.purchase_invoices(company_id, tally_status);
+CREATE INDEX IF NOT EXISTS purchase_invoices_supplier_idx ON public.purchase_invoices(supplier_id);
+CREATE INDEX IF NOT EXISTS purchase_items_purchase_idx ON public.purchase_items(purchase_id);
+CREATE INDEX IF NOT EXISTS purchase_items_product_idx ON public.purchase_items(product_id);
+CREATE INDEX IF NOT EXISTS stock_movements_company_created_idx ON public.stock_movements(company_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS stock_movements_product_idx ON public.stock_movements(product_id);
+CREATE INDEX IF NOT EXISTS audit_logs_company_created_idx ON public.audit_logs(company_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS purchase_invoice_files_purchase_idx ON public.purchase_invoice_files(purchase_id);
+CREATE INDEX IF NOT EXISTS products_company_category_idx ON public.products(company_id, category);
