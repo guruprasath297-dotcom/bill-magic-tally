@@ -15,7 +15,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { supabase } from "@/integrations/supabase/client";
 import { useMembership } from "@/lib/company";
 import { APP_NAME } from "@/lib/app-config";
-import { testTallyConnection } from "@/lib/tally.functions";
+import { retryTallySync, testTallyConnection } from "@/lib/tally.functions";
+import { BridgePanel } from "@/components/tally/bridge-panel";
 import { tallyLabel } from "@/lib/tally-status";
 
 export const Route = createFileRoute("/_authenticated/tally")({
@@ -45,6 +46,12 @@ function TallyPage() {
   const companyId = m?.company?.id;
   const canEdit = !!m?.roles.some((r) => ["SUPER_ADMIN", "ADMIN", "ACCOUNTANT"].includes(r));
   const test = useServerFn(testTallyConnection);
+  const retry = useServerFn(retryTallySync);
+  const canWrite = !!m?.roles.some((r) => r !== "VIEWER");
+  const doRetry = async (purchaseId: string) => {
+    try { await retry({ data: { purchaseId } }); toast.success("Sent back to the queue."); void qc.invalidateQueries({ queryKey: ["tally"] }); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "Could not retry."); }
+  };
 
   const { data } = useQuery({
     queryKey: ["tally", companyId],
@@ -116,6 +123,8 @@ function TallyPage() {
         {stat("Failed sync", failed)}
       </div>
 
+      {companyId && <BridgePanel companyId={companyId} canEdit={canEdit} />}
+
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader><CardTitle>Connection settings</CardTitle><CardDescription>TallyPrime must run on your PC with its port open (default 9000).</CardDescription></CardHeader>
@@ -149,7 +158,7 @@ function TallyPage() {
           <CardContent className="space-y-2 text-sm text-muted-foreground">
             <p>A small Windows Tally Bridge app will run on the PC where TallyPrime is open. It will pick up waiting purchases and add them to Tally.</p>
             <p>Each purchase has a unique key, so the same bill can never be added to Tally twice.</p>
-            <p>The bridge is not available yet — purchases will wait safely in the queue below.</p>
+            <p>Register a bridge above, then paste its token into the Windows app. Until a bridge checks in, purchases wait safely in the queue below.</p>
           </CardContent>
         </Card>
       </div>
@@ -167,7 +176,10 @@ function TallyPage() {
                       <div className="truncate font-medium">{p?.invoice_number ?? "Purchase"} · {p?.suppliers?.name ?? "—"}</div>
                       <div className="text-xs text-muted-foreground">Attempts {x.attempts}{x.last_error ? ` · ${x.last_error}` : ""}</div>
                     </div>
-                    <Badge variant={x.status === "FAILED" ? "destructive" : x.status === "SYNCED" ? "default" : "secondary"}>{tallyLabel(x.status)}</Badge>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {x.status === "FAILED" && canWrite && <Button size="sm" variant="outline" onClick={(e) => { e.preventDefault(); e.stopPropagation(); void doRetry(x.purchase_id); }}>Retry</Button>}
+                      <Badge variant={x.status === "FAILED" ? "destructive" : x.status === "SYNCED" ? "default" : "secondary"}>{tallyLabel(x.status)}</Badge>
+                    </div>
                   </Link>
                 );
               })}
