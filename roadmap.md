@@ -1,6 +1,5 @@
-# Purchase entry roadmap
+# PurchaseFlow roadmap
 
-- [ ] Build authenticated bill upload and extraction with editable review.
-- [ ] Save reviewed purchase drafts securely to Lovable Cloud.
-- [ ] Provide a Tally-ready export and confirm local Tally limitations.
-- [ ] Verify extraction endpoint and review/save flow; inspect preview logs.
+- [x] Phase 1: layout, email auth, company-scoped database + RLS, private bill storage
+- [ ] Phase 2: bill scanning + review (waiting for user go-ahead)
+- [ ] Later: TallyPrime connection, reports
