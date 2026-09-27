@@ -369,6 +369,8 @@ export type Database = {
           cess: number
           cgst: number
           company_id: string
+          confirmed_at: string | null
+          confirmed_by: string | null
           created_at: string
           created_by: string | null
           discount: number
@@ -396,6 +398,8 @@ export type Database = {
           cess?: number
           cgst?: number
           company_id: string
+          confirmed_at?: string | null
+          confirmed_by?: string | null
           created_at?: string
           created_by?: string | null
           discount?: number
@@ -423,6 +427,8 @@ export type Database = {
           cess?: number
           cgst?: number
           company_id?: string
+          confirmed_at?: string | null
+          confirmed_by?: string | null
           created_at?: string
           created_by?: string | null
           discount?: number
@@ -719,6 +725,11 @@ export type Database = {
     }
     Functions: {
       can_write: { Args: { _company: string }; Returns: boolean }
+      cancel_purchase: { Args: { _purchase: string }; Returns: Json }
+      confirm_purchase: {
+        Args: { _allow_duplicate?: boolean; _purchase: string }
+        Returns: Json
+      }
       create_company_for_user: {
         Args: {
           _address: string
