@@ -100,11 +100,11 @@ function Purchases() {
                     <TableCell className="text-right tabular-nums">{(p.purchase_items as unknown as { count: number }[])?.[0]?.count ?? 0}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatINR(Number(p.grand_total))}</TableCell>
                     <TableCell><Badge variant={p.status === "CONFIRMED" ? "default" : p.status === "AI_PROCESSING_FAILED" || p.status === "CANCELLED" ? "destructive" : "secondary"}>{p.status.replace(/_/g, " ")}</Badge></TableCell>
-                    <TableCell><Badge variant="outline">{p.tally_status.replace(/_/g, " ")}</Badge></TableCell>
+                    <TableCell><Badge variant="outline">{tallyLabel(p.tally_status)}</Badge></TableCell>
                     <TableCell className="whitespace-nowrap text-right">
                       <Button size="sm" variant="ghost" onClick={go}>View</Button>
                       {canWrite && EDITABLE.includes(p.status) && <Button size="sm" variant="ghost" onClick={go}>Edit</Button>}
-                      {canWrite && p.status !== "CANCELLED" && p.tally_status !== "SENT" && <Button size="sm" variant="ghost" className="text-destructive" onClick={() => cancel(p.id)}>Cancel</Button>}
+                      {canWrite && p.status !== "CANCELLED" && !["SYNCED", "SYNCING"].includes(p.tally_status) && <Button size="sm" variant="ghost" className="text-destructive" onClick={() => cancel(p.id)}>Cancel</Button>}
                     </TableCell>
                   </TableRow>
                 );
