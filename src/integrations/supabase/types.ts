@@ -14,54 +14,594 @@ export type Database = {
   }
   public: {
     Tables: {
-      purchase_entries: {
+      audit_logs: {
         Row: {
+          action: string
+          company_id: string
           created_at: string
-          currency: string
-          details: Json
-          gross_total: number
+          entity_id: string | null
+          entity_type: string | null
           id: string
-          invoice_date: string | null
-          invoice_number: string
-          supplier_name: string
+          metadata: Json
+          user_id: string | null
+        }
+        Insert: {
+          action: string
+          company_id: string
+          created_at?: string
+          entity_id?: string | null
+          entity_type?: string | null
+          id?: string
+          metadata?: Json
+          user_id?: string | null
+        }
+        Update: {
+          action?: string
+          company_id?: string
+          created_at?: string
+          entity_id?: string | null
+          entity_type?: string | null
+          id?: string
+          metadata?: Json
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "audit_logs_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      companies: {
+        Row: {
+          address: string | null
+          business_name: string | null
+          created_at: string
+          financial_year: string | null
+          gstin: string | null
+          id: string
+          name: string
+          state: string | null
+          state_code: string | null
           updated_at: string
+        }
+        Insert: {
+          address?: string | null
+          business_name?: string | null
+          created_at?: string
+          financial_year?: string | null
+          gstin?: string | null
+          id?: string
+          name: string
+          state?: string | null
+          state_code?: string | null
+          updated_at?: string
+        }
+        Update: {
+          address?: string | null
+          business_name?: string | null
+          created_at?: string
+          financial_year?: string | null
+          gstin?: string | null
+          id?: string
+          name?: string
+          state?: string | null
+          state_code?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      product_aliases: {
+        Row: {
+          alias_name: string
+          company_id: string
+          created_at: string
+          id: string
+          product_id: string
+          supplier_id: string | null
+        }
+        Insert: {
+          alias_name: string
+          company_id: string
+          created_at?: string
+          id?: string
+          product_id: string
+          supplier_id?: string | null
+        }
+        Update: {
+          alias_name?: string
+          company_id?: string
+          created_at?: string
+          id?: string
+          product_id?: string
+          supplier_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "product_aliases_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "product_aliases_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "product_aliases_supplier_id_fkey"
+            columns: ["supplier_id"]
+            isOneToOne: false
+            referencedRelation: "suppliers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      products: {
+        Row: {
+          active: boolean
+          barcode: string | null
+          brand: string | null
+          category: string | null
+          company_id: string
+          created_at: string
+          current_stock: number
+          gst_percent: number
+          hsn: string | null
+          id: string
+          minimum_stock: number
+          name: string
+          purchase_rate: number
+          selling_rate: number
+          sku: string | null
+          tally_stock_item_name: string | null
+          unit: string | null
+          updated_at: string
+        }
+        Insert: {
+          active?: boolean
+          barcode?: string | null
+          brand?: string | null
+          category?: string | null
+          company_id: string
+          created_at?: string
+          current_stock?: number
+          gst_percent?: number
+          hsn?: string | null
+          id?: string
+          minimum_stock?: number
+          name: string
+          purchase_rate?: number
+          selling_rate?: number
+          sku?: string | null
+          tally_stock_item_name?: string | null
+          unit?: string | null
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          barcode?: string | null
+          brand?: string | null
+          category?: string | null
+          company_id?: string
+          created_at?: string
+          current_stock?: number
+          gst_percent?: number
+          hsn?: string | null
+          id?: string
+          minimum_stock?: number
+          name?: string
+          purchase_rate?: number
+          selling_rate?: number
+          sku?: string | null
+          tally_stock_item_name?: string | null
+          unit?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "products_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      profiles: {
+        Row: {
+          company_id: string | null
+          created_at: string
+          email: string | null
+          full_name: string | null
+          id: string
+          updated_at: string
+        }
+        Insert: {
+          company_id?: string | null
+          created_at?: string
+          email?: string | null
+          full_name?: string | null
+          id: string
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string | null
+          created_at?: string
+          email?: string | null
+          full_name?: string | null
+          id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "profiles_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      purchase_invoices: {
+        Row: {
+          cess: number
+          cgst: number
+          company_id: string
+          created_at: string
+          created_by: string | null
+          discount: number
+          due_date: string | null
+          grand_total: number
+          id: string
+          igst: number
+          invoice_date: string | null
+          invoice_number: string | null
+          round_off: number
+          sgst: number
+          source_image_url: string | null
+          source_pdf_url: string | null
+          status: string
+          subtotal: number
+          supplier_id: string | null
+          tally_status: string
+          tally_voucher_number: string | null
+          taxable_amount: number
+          updated_at: string
+        }
+        Insert: {
+          cess?: number
+          cgst?: number
+          company_id: string
+          created_at?: string
+          created_by?: string | null
+          discount?: number
+          due_date?: string | null
+          grand_total?: number
+          id?: string
+          igst?: number
+          invoice_date?: string | null
+          invoice_number?: string | null
+          round_off?: number
+          sgst?: number
+          source_image_url?: string | null
+          source_pdf_url?: string | null
+          status?: string
+          subtotal?: number
+          supplier_id?: string | null
+          tally_status?: string
+          tally_voucher_number?: string | null
+          taxable_amount?: number
+          updated_at?: string
+        }
+        Update: {
+          cess?: number
+          cgst?: number
+          company_id?: string
+          created_at?: string
+          created_by?: string | null
+          discount?: number
+          due_date?: string | null
+          grand_total?: number
+          id?: string
+          igst?: number
+          invoice_date?: string | null
+          invoice_number?: string | null
+          round_off?: number
+          sgst?: number
+          source_image_url?: string | null
+          source_pdf_url?: string | null
+          status?: string
+          subtotal?: number
+          supplier_id?: string | null
+          tally_status?: string
+          tally_voucher_number?: string | null
+          taxable_amount?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "purchase_invoices_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "purchase_invoices_supplier_id_fkey"
+            columns: ["supplier_id"]
+            isOneToOne: false
+            referencedRelation: "suppliers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      purchase_items: {
+        Row: {
+          ai_confidence: number | null
+          cess_amount: number
+          cgst_amount: number
+          created_at: string
+          discount_amount: number
+          discount_percent: number
+          free_quantity: number
+          gst_percent: number
+          id: string
+          igst_amount: number
+          manually_verified: boolean
+          product_id: string | null
+          purchase_id: string
+          quantity: number
+          rate: number
+          raw_product_name: string | null
+          sgst_amount: number
+          taxable_amount: number
+          total_amount: number
+          unit: string | null
+        }
+        Insert: {
+          ai_confidence?: number | null
+          cess_amount?: number
+          cgst_amount?: number
+          created_at?: string
+          discount_amount?: number
+          discount_percent?: number
+          free_quantity?: number
+          gst_percent?: number
+          id?: string
+          igst_amount?: number
+          manually_verified?: boolean
+          product_id?: string | null
+          purchase_id: string
+          quantity?: number
+          rate?: number
+          raw_product_name?: string | null
+          sgst_amount?: number
+          taxable_amount?: number
+          total_amount?: number
+          unit?: string | null
+        }
+        Update: {
+          ai_confidence?: number | null
+          cess_amount?: number
+          cgst_amount?: number
+          created_at?: string
+          discount_amount?: number
+          discount_percent?: number
+          free_quantity?: number
+          gst_percent?: number
+          id?: string
+          igst_amount?: number
+          manually_verified?: boolean
+          product_id?: string | null
+          purchase_id?: string
+          quantity?: number
+          rate?: number
+          raw_product_name?: string | null
+          sgst_amount?: number
+          taxable_amount?: number
+          total_amount?: number
+          unit?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "purchase_items_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "purchase_items_purchase_id_fkey"
+            columns: ["purchase_id"]
+            isOneToOne: false
+            referencedRelation: "purchase_invoices"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      stock_movements: {
+        Row: {
+          balance_after: number
+          balance_before: number
+          company_id: string
+          created_at: string
+          id: string
+          movement_type: string
+          product_id: string
+          purchase_id: string | null
+          quantity: number
+        }
+        Insert: {
+          balance_after?: number
+          balance_before?: number
+          company_id: string
+          created_at?: string
+          id?: string
+          movement_type: string
+          product_id: string
+          purchase_id?: string | null
+          quantity: number
+        }
+        Update: {
+          balance_after?: number
+          balance_before?: number
+          company_id?: string
+          created_at?: string
+          id?: string
+          movement_type?: string
+          product_id?: string
+          purchase_id?: string | null
+          quantity?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_movements_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_movements_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_movements_purchase_id_fkey"
+            columns: ["purchase_id"]
+            isOneToOne: false
+            referencedRelation: "purchase_invoices"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      suppliers: {
+        Row: {
+          active: boolean
+          address: string | null
+          company_id: string
+          created_at: string
+          email: string | null
+          gstin: string | null
+          id: string
+          name: string
+          phone: string | null
+          state: string | null
+          state_code: string | null
+          tally_ledger_name: string | null
+          updated_at: string
+        }
+        Insert: {
+          active?: boolean
+          address?: string | null
+          company_id: string
+          created_at?: string
+          email?: string | null
+          gstin?: string | null
+          id?: string
+          name: string
+          phone?: string | null
+          state?: string | null
+          state_code?: string | null
+          tally_ledger_name?: string | null
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          address?: string | null
+          company_id?: string
+          created_at?: string
+          email?: string | null
+          gstin?: string | null
+          id?: string
+          name?: string
+          phone?: string | null
+          state?: string | null
+          state_code?: string | null
+          tally_ledger_name?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "suppliers_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_roles: {
+        Row: {
+          company_id: string
+          created_at: string
+          id: string
+          role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
         Insert: {
+          company_id: string
           created_at?: string
-          currency?: string
-          details?: Json
-          gross_total?: number
           id?: string
-          invoice_date?: string | null
-          invoice_number?: string
-          supplier_name?: string
-          updated_at?: string
+          role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
         Update: {
+          company_id?: string
           created_at?: string
-          currency?: string
-          details?: Json
-          gross_total?: number
           id?: string
-          invoice_date?: string | null
-          invoice_number?: string
-          supplier_name?: string
-          updated_at?: string
+          role?: Database["public"]["Enums"]["app_role"]
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "user_roles_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      can_write: { Args: { _company: string }; Returns: boolean }
+      create_company_for_user: {
+        Args: {
+          _address: string
+          _business_name: string
+          _financial_year: string
+          _full_name: string
+          _gstin: string
+          _name: string
+          _state: string
+          _state_code: string
+        }
+        Returns: string
+      }
+      current_company_id: { Args: never; Returns: string }
+      has_company_role: {
+        Args: {
+          _company: string
+          _roles: Database["public"]["Enums"]["app_role"][]
+        }
+        Returns: boolean
+      }
     }
     Enums: {
-      [_ in never]: never
+      app_role: "SUPER_ADMIN" | "ADMIN" | "ACCOUNTANT" | "STAFF" | "VIEWER"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -188,6 +728,8 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      app_role: ["SUPER_ADMIN", "ADMIN", "ACCOUNTANT", "STAFF", "VIEWER"],
+    },
   },
 } as const
