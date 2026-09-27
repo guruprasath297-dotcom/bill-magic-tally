@@ -290,7 +290,7 @@ function ScanPage() {
         </div>
       )}
 
-      <CameraDialog open={cameraOpen} onOpenChange={(o) => { setCameraOpen(o); if (!o && !cameraOpen) setRetakeId(null); }} onCapture={onCameraBlob} onFallback={() => captureInput.current?.click()} />
+      <CameraDialog open={cameraOpen} onOpenChange={setCameraOpen} onCapture={onCameraBlob} onFallback={() => captureInput.current?.click()} />
       <ImageEditor open={!!editing} onOpenChange={(o) => !o && setEditId(null)} url={editing?.url ?? null} onSave={(b) => editing && replacePage(editing.id, b)} />
     </div>
   );
