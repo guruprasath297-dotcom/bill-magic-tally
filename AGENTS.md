@@ -17,3 +17,6 @@
 - Bill files go in private bucket `purchase-invoices` at `company/<company_id>/purchases/<purchase_id>/`, one `purchase_invoice_files` row per page; why: storage RLS checks folder 1 = company, folder 2 = company id.
 - AI bill reading runs in server function `processPurchaseInvoice` (Responses API, strict JSON schema, zod-validated, one retry, logged to `ai_processing_logs`); why: keeps the AI key server-side and never saves unvalidated AI text.
 - Purchase confirmation and cancellation run in database functions `confirm_purchase` / `cancel_purchase` (caller permissions apply, one transaction); why: stock and its movement record must never get out of sync.
+- Tally logic lives in `src/lib/tally/` (voucherBuilder, json/jsonex/xml, validators, responseParser, client) and is called only from `src/lib/tally.functions.ts`; why: keeps Tally out of React and swappable per mode.
+- Confirming a purchase enqueues a READY `tally_sync_queue` row via DB trigger with idempotency key `company_id:purchase_id`; queue status is mirrored to `purchase_invoices.tally_status`; why: one source of truth, no duplicate vouchers.
+- `TallyClient` never reports success without a live Windows Bridge (bridge_last_seen_at < 2 min); why: brief forbids faking a Tally connection.

@@ -83,7 +83,8 @@ function TallyPage() {
     setSaving(false);
     if (error) return toast.error(error.message);
     toast.success("Tally settings saved.");
-    qc.invalidateQueries({ queryKey: ["tally"] });
+    void qc.invalidateQueries({ queryKey: ["tally"] });
+    return undefined;
   };
 
   const runTest = async () => {
