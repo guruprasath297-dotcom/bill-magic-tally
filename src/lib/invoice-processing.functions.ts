@@ -18,7 +18,7 @@ export const processPurchaseInvoice = createServerFn({ method: "POST" })
 
     const { data: inv, error: invErr } = await sb.from("purchase_invoices").select("id, company_id, status").eq("id", data.purchaseId).single();
     if (invErr || !inv) throw new Error("Purchase not found.");
-    if (inv.status === "APPROVED") throw new Error("This purchase is already approved.");
+    if (["APPROVED", "CONFIRMED", "CANCELLED"].includes(inv.status)) throw new Error("This purchase is already confirmed or cancelled.");
 
     const log = async (status: string, extra: { extraction_result?: unknown; error?: string; attempts?: number }) => {
       await sb.from("ai_processing_logs").insert({
@@ -30,6 +30,7 @@ export const processPurchaseInvoice = createServerFn({ method: "POST" })
     const fail = async (msg: string, attempts = 1) => {
       await sb.from("purchase_invoices").update({ status: "AI_PROCESSING_FAILED" }).eq("id", inv.id);
       await log("FAILED", { error: msg, attempts });
+      await sb.from("audit_logs").insert({ company_id: inv.company_id, action: "AI_PROCESSING_FAILED", entity_type: "purchase", entity_id: inv.id, metadata: { error: msg } });
       return { ok: false as const, error: msg };
     };
 
@@ -146,5 +147,6 @@ export const processPurchaseInvoice = createServerFn({ method: "POST" })
     }).eq("id", inv.id);
     if (upErr) return fail(`Could not save extracted details: ${upErr.message}`, result.attempts);
     await log("SUCCESS", { extraction_result: x, attempts: result.attempts });
+    await sb.from("audit_logs").insert({ company_id: inv.company_id, action: "AI_PROCESSED", entity_type: "purchase", entity_id: inv.id, metadata: { items: rows.length, total_mismatch: check.totalMismatch } });
     return { ok: true as const };
   });
