@@ -249,6 +249,60 @@ export type Database = {
           },
         ]
       }
+      purchase_invoice_files: {
+        Row: {
+          company_id: string
+          created_at: string
+          file_name: string | null
+          id: string
+          mime_type: string
+          page_count: number | null
+          page_number: number
+          purchase_id: string
+          size_bytes: number
+          storage_path: string
+        }
+        Insert: {
+          company_id: string
+          created_at?: string
+          file_name?: string | null
+          id?: string
+          mime_type: string
+          page_count?: number | null
+          page_number: number
+          purchase_id: string
+          size_bytes?: number
+          storage_path: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          file_name?: string | null
+          id?: string
+          mime_type?: string
+          page_count?: number | null
+          page_number?: number
+          purchase_id?: string
+          size_bytes?: number
+          storage_path?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "purchase_invoice_files_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "purchase_invoice_files_purchase_id_fkey"
+            columns: ["purchase_id"]
+            isOneToOne: false
+            referencedRelation: "purchase_invoices"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       purchase_invoices: {
         Row: {
           cess: number
