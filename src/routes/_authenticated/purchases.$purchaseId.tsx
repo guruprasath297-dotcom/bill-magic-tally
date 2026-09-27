@@ -29,18 +29,19 @@ export const Route = createFileRoute("/_authenticated/purchases/$purchaseId")({
   component: PurchaseDetail,
 });
 
+type TotalKey = "subtotal" | "discount" | "taxable_amount" | "cgst" | "sgst" | "igst" | "cess" | "round_off" | "grand_total";
 type Field = { value: string | number | null; confidence: number };
 type Extraction = {
-  ai: Record<string, Field> & { tax_type: string; totals: Record<string, Field>; notes: string | null };
+  ai: { supplier_name: Field; supplier_gstin: Field; invoice_number: Field; invoice_date: Field; due_date: Field; tax_type: string; totals: Record<TotalKey, Field>; notes: string | null };
   supplier_match: { method: string; supplier_id: string | null; name: string | null; score?: number };
-  validation: { calculated: Record<string, number>; issues: CalcIssue[]; totalMismatch: boolean };
+  validation: { calculated: { gross: number; discount: number; taxable: number; gst: number; cess: number; grand_total: number }; issues: CalcIssue[]; totalMismatch: boolean };
 };
 
 function Conf({ c }: { c: number | undefined }) {
   if (c == null) return null;
   return <span className={cn("ml-1 rounded px-1 text-[10px] tabular-nums", c < LOW_CONFIDENCE ? "bg-destructive/15 text-destructive" : "text-muted-foreground")}>{c}%</span>;
 }
-function Val({ f, money }: { f?: Field; money?: boolean }) {
+function Val({ f, money }: { f?: Field | undefined; money?: boolean }) {
   const low = f && f.confidence < LOW_CONFIDENCE;
   const v = f?.value;
   return (
