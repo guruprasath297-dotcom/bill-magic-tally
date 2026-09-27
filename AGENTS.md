@@ -8,3 +8,10 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
+
+## Architecture rules
+- Data is scoped per company via `profiles.company_id` + `current_company_id()` RLS helper; why: brief requires strict company isolation.
+- Roles live in `user_roles` (company-scoped), never on profiles; why: prevents privilege escalation.
+- New users create their company via the `create_company_for_user` RPC on first sign-in (no auth.users triggers); why: auth schema is off-limits.
+- App name lives in `src/lib/app-config.ts`; why: brief wants it easy to rename.
+- Bill files go in private bucket `purchase-invoices` under `<company_id>/`; why: storage RLS keys off the first folder.
