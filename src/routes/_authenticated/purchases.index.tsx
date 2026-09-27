@@ -1,3 +1,4 @@
+import { TALLY_STATUSES, tallyLabel } from "@/lib/tally-status";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -27,7 +28,7 @@ export const Route = createFileRoute("/_authenticated/purchases/")({
 });
 
 const STATUSES = ["DRAFT", "AI_PROCESSING", "AI_PROCESSING_FAILED", "PENDING_REVIEW", "CONFIRMED", "CANCELLED"];
-const TALLY = ["NOT_SENT", "QUEUED", "SENT", "FAILED"];
+const TALLY = TALLY_STATUSES as readonly string[];
 const EDITABLE = ["DRAFT", "PENDING_REVIEW", "AI_PROCESSING_FAILED"];
 const ALL = "__all";
 
@@ -79,7 +80,7 @@ function Purchases() {
         <div><Label className="text-xs">To</Label><Input type="date" className="mt-1" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></div>
         {sel("Supplier", "supplier", (suppliers.data ?? []).map((s) => ({ v: s.id, l: s.name })))}
         {sel("Status", "status", STATUSES.map((s) => ({ v: s, l: s.replace(/_/g, " ") })))}
-        {sel("Tally status", "tally", TALLY.map((s) => ({ v: s, l: s.replace(/_/g, " ") })))}
+        {sel("Tally status", "tally", TALLY.map((s) => ({ v: s, l: tallyLabel(s) })))}
         {filtered && <Button variant="ghost" onClick={() => setF({ from: "", to: "", supplier: ALL, status: ALL, tally: ALL })}>Clear</Button>}
       </div>
       {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : !data?.length ? (
@@ -99,11 +100,11 @@ function Purchases() {
                     <TableCell className="text-right tabular-nums">{(p.purchase_items as unknown as { count: number }[])?.[0]?.count ?? 0}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatINR(Number(p.grand_total))}</TableCell>
                     <TableCell><Badge variant={p.status === "CONFIRMED" ? "default" : p.status === "AI_PROCESSING_FAILED" || p.status === "CANCELLED" ? "destructive" : "secondary"}>{p.status.replace(/_/g, " ")}</Badge></TableCell>
-                    <TableCell><Badge variant="outline">{p.tally_status.replace(/_/g, " ")}</Badge></TableCell>
+                    <TableCell><Badge variant="outline">{tallyLabel(p.tally_status)}</Badge></TableCell>
                     <TableCell className="whitespace-nowrap text-right">
                       <Button size="sm" variant="ghost" onClick={go}>View</Button>
                       {canWrite && EDITABLE.includes(p.status) && <Button size="sm" variant="ghost" onClick={go}>Edit</Button>}
-                      {canWrite && p.status !== "CANCELLED" && p.tally_status !== "SENT" && <Button size="sm" variant="ghost" className="text-destructive" onClick={() => cancel(p.id)}>Cancel</Button>}
+                      {canWrite && p.status !== "CANCELLED" && !["SYNCED", "SYNCING"].includes(p.tally_status) && <Button size="sm" variant="ghost" className="text-destructive" onClick={() => cancel(p.id)}>Cancel</Button>}
                     </TableCell>
                   </TableRow>
                 );

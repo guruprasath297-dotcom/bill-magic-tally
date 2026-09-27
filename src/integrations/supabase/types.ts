@@ -687,6 +687,239 @@ export type Database = {
           },
         ]
       }
+      tally_ledgers: {
+        Row: {
+          company_id: string
+          created_at: string
+          gstin: string | null
+          id: string
+          name: string
+          parent_group: string | null
+          synced_at: string | null
+          tally_guid: string | null
+          updated_at: string
+        }
+        Insert: {
+          company_id: string
+          created_at?: string
+          gstin?: string | null
+          id?: string
+          name: string
+          parent_group?: string | null
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          gstin?: string | null
+          id?: string
+          name?: string
+          parent_group?: string | null
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_ledgers_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tally_settings: {
+        Row: {
+          bridge_last_seen_at: string | null
+          company_id: string
+          connection_mode: string
+          created_at: string
+          last_sync_at: string | null
+          port: number
+          tally_company_name: string | null
+          tally_version: string | null
+          updated_at: string
+        }
+        Insert: {
+          bridge_last_seen_at?: string | null
+          company_id: string
+          connection_mode?: string
+          created_at?: string
+          last_sync_at?: string | null
+          port?: number
+          tally_company_name?: string | null
+          tally_version?: string | null
+          updated_at?: string
+        }
+        Update: {
+          bridge_last_seen_at?: string | null
+          company_id?: string
+          connection_mode?: string
+          created_at?: string
+          last_sync_at?: string | null
+          port?: number
+          tally_company_name?: string | null
+          tally_version?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_settings_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: true
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tally_stock_items: {
+        Row: {
+          base_unit: string | null
+          company_id: string
+          created_at: string
+          gst_rate: number | null
+          hsn_code: string | null
+          id: string
+          name: string
+          parent_group: string | null
+          synced_at: string | null
+          tally_guid: string | null
+          updated_at: string
+        }
+        Insert: {
+          base_unit?: string | null
+          company_id: string
+          created_at?: string
+          gst_rate?: number | null
+          hsn_code?: string | null
+          id?: string
+          name: string
+          parent_group?: string | null
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Update: {
+          base_unit?: string | null
+          company_id?: string
+          created_at?: string
+          gst_rate?: number | null
+          hsn_code?: string | null
+          id?: string
+          name?: string
+          parent_group?: string | null
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_stock_items_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tally_sync_queue: {
+        Row: {
+          attempts: number
+          company_id: string
+          created_at: string
+          id: string
+          idempotency_key: string
+          last_error: string | null
+          purchase_id: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          attempts?: number
+          company_id: string
+          created_at?: string
+          id?: string
+          idempotency_key: string
+          last_error?: string | null
+          purchase_id: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          attempts?: number
+          company_id?: string
+          created_at?: string
+          id?: string
+          idempotency_key?: string
+          last_error?: string | null
+          purchase_id?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_sync_queue_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tally_sync_queue_purchase_id_fkey"
+            columns: ["purchase_id"]
+            isOneToOne: true
+            referencedRelation: "purchase_invoices"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tally_units: {
+        Row: {
+          company_id: string
+          created_at: string
+          decimal_places: number
+          formal_name: string | null
+          id: string
+          symbol: string
+          synced_at: string | null
+          tally_guid: string | null
+          updated_at: string
+        }
+        Insert: {
+          company_id: string
+          created_at?: string
+          decimal_places?: number
+          formal_name?: string | null
+          id?: string
+          symbol: string
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          decimal_places?: number
+          formal_name?: string | null
+          id?: string
+          symbol?: string
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_units_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       user_roles: {
         Row: {
           company_id: string

@@ -1,3 +1,4 @@
+import { tallyLabel } from "@/lib/tally-status";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -119,9 +120,9 @@ function PurchaseDetail() {
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={inv.status === "CONFIRMED" ? "default" : inv.status === "CANCELLED" || inv.status === "AI_PROCESSING_FAILED" ? "destructive" : "secondary"}>{inv.status.replace(/_/g, " ")}</Badge>
-            <Badge variant="outline">Tally: {inv.tally_status.replace(/_/g, " ")}</Badge>
+            <Badge variant={inv.tally_status === "FAILED" ? "destructive" : "outline"}>Tally: {tallyLabel(inv.tally_status)}</Badge>
             {editable && <Button variant="outline" size="sm" onClick={runAI} disabled={running}>{ex ? <RefreshCw className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />} {ex ? "Read again" : "Read with AI"}</Button>}
-            {canWrite && inv.status !== "CANCELLED" && inv.tally_status !== "SENT" && (
+            {canWrite && inv.status !== "CANCELLED" && !["SYNCED", "SYNCING"].includes(inv.tally_status) && (
               <AlertDialog>
                 <AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="text-destructive"><Ban className="h-4 w-4" /> Cancel purchase</Button></AlertDialogTrigger>
                 <AlertDialogContent>
