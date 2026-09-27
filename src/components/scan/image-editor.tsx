@@ -18,6 +18,7 @@ export function ImageEditor({ url, open, onOpenChange, onSave }: {
   const [rotation, setRotation] = useState(0);
   const [area, setArea] = useState<Area | null>(null);
   const [busy, setBusy] = useState(false);
+  const [aspect, setAspect] = useState(3 / 4);
 
   useEffect(() => { if (open) { setCrop({ x: 0, y: 0 }); setZoom(1); setRotation(0); setArea(null); } }, [open, url]);
   const onComplete = useCallback((_: Area, px: Area) => setArea(px), []);
@@ -38,10 +39,11 @@ export function ImageEditor({ url, open, onOpenChange, onSave }: {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-3xl">
-        <DialogHeader><DialogTitle>Crop & rotate</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>Crop & rotate</DialogTitle><p className="text-sm text-muted-foreground">Zoom in and drag to trim the edges, then Apply.</p></DialogHeader>
         <div className="relative h-[55vh] overflow-hidden rounded-md bg-muted">
           {url && (
-            <Cropper image={url} crop={crop} zoom={zoom} rotation={rotation} aspect={undefined as unknown as number}
+            <Cropper image={url} crop={crop} zoom={zoom} rotation={rotation} aspect={rotation % 180 === 0 ? aspect : 1 / aspect}
+              onMediaLoaded={(m) => setAspect(m.naturalWidth / m.naturalHeight)}
               objectFit="contain" onCropChange={setCrop} onZoomChange={setZoom} onCropComplete={onComplete} restrictPosition={false} />
           )}
         </div>
