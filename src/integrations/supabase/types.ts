@@ -494,6 +494,7 @@ export type Database = {
           gstin: string | null
           id: string
           name: string
+          payment_terms: string | null
           phone: string | null
           state: string | null
           state_code: string | null
@@ -509,6 +510,7 @@ export type Database = {
           gstin?: string | null
           id?: string
           name: string
+          payment_terms?: string | null
           phone?: string | null
           state?: string | null
           state_code?: string | null
@@ -524,6 +526,7 @@ export type Database = {
           gstin?: string | null
           id?: string
           name?: string
+          payment_terms?: string | null
           phone?: string | null
           state?: string | null
           state_code?: string | null
