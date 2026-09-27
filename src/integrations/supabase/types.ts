@@ -388,6 +388,8 @@ export type Database = {
           status: string
           subtotal: number
           supplier_id: string | null
+          synced_at: string | null
+          tally_response: Json | null
           tally_status: string
           tally_voucher_number: string | null
           taxable_amount: number
@@ -417,6 +419,8 @@ export type Database = {
           status?: string
           subtotal?: number
           supplier_id?: string | null
+          synced_at?: string | null
+          tally_response?: Json | null
           tally_status?: string
           tally_voucher_number?: string | null
           taxable_amount?: number
@@ -446,6 +450,8 @@ export type Database = {
           status?: string
           subtotal?: number
           supplier_id?: string | null
+          synced_at?: string | null
+          tally_response?: Json | null
           tally_status?: string
           tally_voucher_number?: string | null
           taxable_amount?: number
@@ -687,6 +693,74 @@ export type Database = {
           },
         ]
       }
+      tally_bridges: {
+        Row: {
+          bridge_version: string | null
+          company_id: string
+          computer_name: string | null
+          created_at: string
+          created_by: string | null
+          id: string
+          last_error: string | null
+          last_heartbeat_at: string | null
+          name: string
+          revoked_at: string | null
+          status: string
+          tally_company: string | null
+          tally_running: boolean
+          tally_version: string | null
+          token_hash: string
+          token_prefix: string
+          updated_at: string
+        }
+        Insert: {
+          bridge_version?: string | null
+          company_id: string
+          computer_name?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          last_error?: string | null
+          last_heartbeat_at?: string | null
+          name: string
+          revoked_at?: string | null
+          status?: string
+          tally_company?: string | null
+          tally_running?: boolean
+          tally_version?: string | null
+          token_hash: string
+          token_prefix: string
+          updated_at?: string
+        }
+        Update: {
+          bridge_version?: string | null
+          company_id?: string
+          computer_name?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          last_error?: string | null
+          last_heartbeat_at?: string | null
+          name?: string
+          revoked_at?: string | null
+          status?: string
+          tally_company?: string | null
+          tally_running?: boolean
+          tally_version?: string | null
+          token_hash?: string
+          token_prefix?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_bridges_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tally_ledgers: {
         Row: {
           company_id: string
@@ -828,38 +902,57 @@ export type Database = {
       tally_sync_queue: {
         Row: {
           attempts: number
+          bridge_id: string | null
           company_id: string
           created_at: string
           id: string
           idempotency_key: string
           last_error: string | null
+          locked_at: string | null
           purchase_id: string
           status: string
+          synced_at: string | null
+          tally_response: Json | null
           updated_at: string
         }
         Insert: {
           attempts?: number
+          bridge_id?: string | null
           company_id: string
           created_at?: string
           id?: string
           idempotency_key: string
           last_error?: string | null
+          locked_at?: string | null
           purchase_id: string
           status?: string
+          synced_at?: string | null
+          tally_response?: Json | null
           updated_at?: string
         }
         Update: {
           attempts?: number
+          bridge_id?: string | null
           company_id?: string
           created_at?: string
           id?: string
           idempotency_key?: string
           last_error?: string | null
+          locked_at?: string | null
           purchase_id?: string
           status?: string
+          synced_at?: string | null
+          tally_response?: Json | null
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "tally_sync_queue_bridge_id_fkey"
+            columns: ["bridge_id"]
+            isOneToOne: false
+            referencedRelation: "tally_bridges"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "tally_sync_queue_company_id_fkey"
             columns: ["company_id"]
@@ -984,6 +1077,8 @@ export type Database = {
         }
         Returns: boolean
       }
+      register_tally_bridge: { Args: { _name: string }; Returns: Json }
+      revoke_tally_bridge: { Args: { _bridge: string }; Returns: undefined }
     }
     Enums: {
       app_role: "SUPER_ADMIN" | "ADMIN" | "ACCOUNTANT" | "STAFF" | "VIEWER"
