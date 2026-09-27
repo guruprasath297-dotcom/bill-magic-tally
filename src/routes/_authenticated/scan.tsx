@@ -272,7 +272,7 @@ function ScanPage() {
                   <li key={p.id} className={`flex items-center gap-3 px-3 py-2 ${current?.id === p.id ? "bg-secondary" : ""}`}>
                     <button type="button" onClick={() => setSelected(p.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                       {p.kind === "image"
-                        ? <img src={p.url} alt="" className="h-12 w-10 shrink-0 rounded border object-cover" />
+                        ? <img src={p.url} alt="" loading="lazy" decoding="async" className="h-12 w-10 shrink-0 rounded border object-cover" />
                         : <div className="flex h-12 w-10 shrink-0 items-center justify-center rounded border bg-muted"><FileText className="h-5 w-5 text-primary" /></div>}
                       <div className="min-w-0">
                         <div className="text-sm font-medium">Page {i + 1}</div>

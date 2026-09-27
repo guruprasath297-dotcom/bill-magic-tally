@@ -87,5 +87,27 @@ export async function transformImage(
   return toBlob(out);
 }
 
+/** Shrinks very large photos (long edge > 2400px or > 1.5 MB) so uploads and AI reading stay fast. Text stays readable. */
+export async function optimizeImage(blob: Blob): Promise<Blob> {
+  if (!blob.type.startsWith("image/")) return blob;
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await loadImage(url);
+    const long = Math.max(img.naturalWidth, img.naturalHeight);
+    if (long <= 2400 && blob.size <= 1.5 * 1024 * 1024) return blob;
+    const scale = Math.min(1, 2400 / long);
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    const out = await new Promise<Blob | null>((res) => c.toBlob(res, "image/jpeg", 0.85));
+    return out && out.size < blob.size ? out : blob;
+  } catch {
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export const newId = () => crypto.randomUUID();
 export const safeName = (name: string) => name.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(-80) || "file";

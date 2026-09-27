@@ -1,3 +1,4 @@
+import { optimizeImage } from "./capture";
 import { supabase } from "@/integrations/supabase/client";
 import { safeName, type CapturedPage } from "@/lib/capture";
 
@@ -28,7 +29,8 @@ export async function createDraftFromPages(companyId: string, pages: CapturedPag
   try {
     const rows = [];
     for (let i = 0; i < pages.length; i++) {
-      const p = pages[i]!;
+      const raw = pages[i]!;
+      const p = raw.kind === "pdf" ? raw : { ...raw, blob: await optimizeImage(raw.blob) };
       const ext = p.kind === "pdf" ? "pdf" : p.blob.type === "image/png" ? "png" : p.blob.type === "image/webp" ? "webp" : "jpg";
       const stem = safeName(p.name.replace(/\.[^.]+$/, ""));
       const path = `${base}/page-${String(i + 1).padStart(2, "0")}-${stem}.${ext}`;

@@ -182,7 +182,7 @@ function PurchaseDetail() {
             <h2 className="mb-2 font-semibold">Original invoice</h2>
             {files.length ? files.map((f) => f.url && (
               f.mime_type.startsWith("image/")
-                ? <a key={f.storage_path} href={f.url} target="_blank" rel="noreferrer"><img src={f.url} alt={`Bill page ${f.page_number}`} className="mb-2 max-h-96 w-full rounded border object-contain 2xl:max-h-none" /></a>
+                ? <a key={f.storage_path} href={f.url} target="_blank" rel="noreferrer"><img src={f.url} alt={`Bill page ${f.page_number}`} loading="lazy" decoding="async" className="mb-2 max-h-96 w-full rounded border object-contain 2xl:max-h-none" /></a>
                 : <a key={f.storage_path} href={f.url} target="_blank" rel="noreferrer" className="mb-2 flex items-center gap-2 text-sm text-primary hover:underline"><FileText className="h-4 w-4" />{f.file_name ?? `Page ${f.page_number}`} (PDF)</a>
             )) : <p className="text-sm text-muted-foreground">No bill file.</p>}
           </section>
