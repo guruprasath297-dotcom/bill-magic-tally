@@ -1,9 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { TallyBridgeUnavailable, TallyClient, idempotencyKey, preparePurchasePayload, type TallyMode } from "./tally";
 
-type Sb = Parameters<Parameters<ReturnType<typeof createServerFn>["handler"]>[0]>[0] extends never ? never : any; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Sb = SupabaseClient<Database>;
 
 async function loadSettings(sb: Sb) {
   const { data } = await sb.from("tally_settings").select("connection_mode, port, tally_version, tally_company_name, bridge_last_seen_at").maybeSingle();
