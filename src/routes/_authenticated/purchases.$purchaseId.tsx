@@ -141,7 +141,7 @@ function PurchaseDetail() {
         <Alert variant="destructive"><AlertTriangle className="h-4 w-4" /><AlertTitle>AI couldn't read this bill</AlertTitle><AlertDescription>{lastError ?? "Unknown error."} You can try again or enter the details below manually.</AlertDescription></Alert>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-[1fr_320px]">
+      <div className="grid gap-6 2xl:grid-cols-[1fr_320px]">
         <div className="min-w-0">
           {!running && editable && init && suppliersQ.data && productsQ.data ? (
             <VerifyEditor key={inv.updated_at} init={init} suppliers={suppliersQ.data} products={productsQ.data.map((p) => ({ ...p, current_stock: Number(p.current_stock) }))}
@@ -181,7 +181,7 @@ function PurchaseDetail() {
             <h2 className="mb-2 font-semibold">Original invoice</h2>
             {files.length ? files.map((f) => f.url && (
               f.mime_type.startsWith("image/")
-                ? <a key={f.storage_path} href={f.url} target="_blank" rel="noreferrer"><img src={f.url} alt={`Bill page ${f.page_number}`} className="mb-2 w-full rounded border" /></a>
+                ? <a key={f.storage_path} href={f.url} target="_blank" rel="noreferrer"><img src={f.url} alt={`Bill page ${f.page_number}`} className="mb-2 max-h-96 w-full rounded border object-contain 2xl:max-h-none" /></a>
                 : <a key={f.storage_path} href={f.url} target="_blank" rel="noreferrer" className="mb-2 flex items-center gap-2 text-sm text-primary hover:underline"><FileText className="h-4 w-4" />{f.file_name ?? `Page ${f.page_number}`} (PDF)</a>
             )) : <p className="text-sm text-muted-foreground">No bill file.</p>}
           </section>
