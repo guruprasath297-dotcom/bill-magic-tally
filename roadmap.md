@@ -8,5 +8,5 @@
 - [x] Phase 6: Tally settings, test connection (honest), sync queue, adapter (JSON/JSONEx/XML), idempotency, masters tables
 - [x] Phase 7: bridge registration/revoke, heartbeat, job fetch, result reporting, retry (cloud side)
 - [x] Phase 8: reports + exports, audit log page, security locks, pagination/search, photo shrinking, offline banner, mobile flow test
-- [ ] Next: the Windows Tally Bridge app itself (waiting for go-ahead)
+- [ ] Next: Windows Tally Bridge desktop program (approved; implementation and real-device validation)
 - [ ] Later: TallyPrime connection, reports
