@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none';">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PurchaseFlow Tally Bridge</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">P</span><div><p class="eyebrow">PURCHASEFLOW</p><h1>Tally Bridge</h1></div></div>
+      <div class="status-pill" id="status-pill"><span class="status-dot"></span><span id="status-text">Stopped</span></div>
+    </header>
+
+    <section class="connection-section" aria-labelledby="connection-title">
+      <div class="section-heading"><div><p class="eyebrow">SETUP</p><h2 id="connection-title">Connect this PC</h2></div><p class="muted heading-note">The bridge token is encrypted with Windows secure storage.</p></div>
+      <form id="settings-form" autocomplete="off">
+        <label for="server-url">PurchaseFlow address</label>
+        <input id="server-url" name="serverUrl" type="url" inputmode="url" placeholder="https://your-purchaseflow-app.lovable.app" required spellcheck="false">
+        <label for="bridge-token">One-time bridge token</label>
+        <input id="bridge-token" name="token" type="password" placeholder="Paste the token from Register Bridge" spellcheck="false">
+        <div class="form-footer"><span class="muted" id="token-hint">Token will be saved on this PC only.</span><button class="button button-secondary" id="save-button" type="submit">Save settings</button></div>
+      </form>
+    </section>
+
+    <section class="run-section" aria-label="Bridge controls">
+      <div class="tally-indicator"><span class="indicator-label">TallyPrime</span><span class="indicator-value" id="tally-state">Not checked</span></div>
+      <div class="run-controls"><button class="button button-primary" id="start-button" type="button">Start bridge</button><button class="button button-secondary" id="stop-button" type="button" disabled>Stop</button></div>
+    </section>
+
+    <section class="activity-section" aria-labelledby="activity-title">
+      <div class="activity-heading"><div><p class="eyebrow">LIVE STATUS</p><h2 id="activity-title">Recent activity</h2></div><button class="icon-button" id="clear-log" type="button" title="Clear recent activity" aria-label="Clear recent activity">⌫</button></div>
+      <div class="activity-list" id="activity-list" role="log" aria-live="polite" aria-relevant="additions text"><div class="activity-empty">Activity will appear here when the bridge starts.</div></div>
+    </section>
+
+    <footer><span>PurchaseFlow Tally Bridge · Version 1.0.0</span><span>Your token never appears in activity logs.</span></footer>
+  </main>
+  <script src="ui.js"></script>
+</body>
+</html>

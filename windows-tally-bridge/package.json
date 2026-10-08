@@ -1,0 +1,15 @@
+{
+  "name": "purchaseflow-tally-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Secure Windows connector between PurchaseFlow and local TallyPrime",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "package:windows": "electron-packager . PurchaseFlow-Tally-Bridge --platform=win32 --arch=x64 --out=release --overwrite --ignore='^/node_modules' --ignore='^/release' --ignore='^/tests'"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.3.6",
+    "electron": "^41.0.0"
+  }
+}
