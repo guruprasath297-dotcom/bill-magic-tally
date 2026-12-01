@@ -29,6 +29,25 @@ test('accepts JSON success and rejects JSON errors', () => {
   assert.equal(parseTallyResponse('{"created":0,"errors":["Bad item"]}').ok, false);
 });
 
+test('reads native Tally JSON keys regardless of casing and underscores', () => {
+  const parsed = parseTallyResponse('\uFEFF{"BODY":{"DATA":{"CREATED":1,"ALTERED":0,"LASTVCH_ID":"V-10","ERRORS":0}}}');
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.voucherNumber, 'V-10');
+});
+
+test('numeric Tally error counts are not shown as error messages', () => {
+  const parsed = parseTallyResponse('{"created":0,"altered":0,"errors":2}');
+  assert.equal(parsed.ok, false);
+  assert.deepEqual(parsed.errors, ['TallyPrime reported an import error.']);
+});
+
+test('malformed JSON keeps the result unconfirmed and warns before retry', () => {
+  const parsed = parseTallyResponse('{"created":1,');
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.errors[0], /Purchase Register before retrying/);
+  assert.match(parsed.errors[0], /JSONEx or XML/);
+});
+
 test('result payload includes queue identity and success only after parsed confirmation', () => {
   const job = { purchase_id: 'purchase-id', idempotency_key: 'company:purchase-id' };
   const result = makeResult(job, { ok: true, voucherNumber: 'V-9', response: '<RESPONSE />' });

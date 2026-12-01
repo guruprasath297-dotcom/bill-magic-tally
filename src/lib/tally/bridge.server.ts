@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "crypto";
 import { z } from "zod";
 import { preparePurchasePayload } from "./index";
 import { loadPurchaseInput } from "./load";
+import { verifyBridgeReportedResult } from "./responseParser";
 import type { TallyMode } from "./types";
 
 export const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
@@ -129,18 +130,22 @@ export async function handleJobResult(request: Request) {
   if (q.status === "SYNCED") return json({ ok: true, already_synced: true });
   if (q.status !== "SYNCING" || q.bridge_id !== b.id) return json({ error: "This job is not assigned to this bridge." }, 409);
 
+  const verified = verifyBridgeReportedResult(d.result, d.tally_response);
+  const parsedTallyResponse = verified.parsed;
+  const finalResult = verified.finalResult;
+  const failureMessage = verified.errorMessage ?? d.error_message ?? "Tally rejected the voucher.";
   const response = (d.tally_response ?? null) as never;
-  if (d.result === "SUCCESS") {
+  if (finalResult === "SUCCESS") {
     await sb.from("tally_sync_queue").update({ status: "SYNCED", last_error: null, tally_response: response, synced_at: d.timestamp, locked_at: null }).eq("id", q.id);
-    await sb.from("purchase_invoices").update({ tally_voucher_number: d.tally_voucher_number ?? null, tally_response: response, synced_at: d.timestamp })
+    await sb.from("purchase_invoices").update({ tally_voucher_number: parsedTallyResponse?.voucherNumber ?? d.tally_voucher_number ?? null, tally_response: response, synced_at: d.timestamp })
       .eq("id", d.purchase_id).eq("company_id", b.company_id);
     await sb.from("tally_settings").upsert({ company_id: b.company_id, last_sync_at: d.timestamp });
   } else {
-    await sb.from("tally_sync_queue").update({ status: "FAILED", last_error: d.error_message || "Tally rejected the voucher.", tally_response: response, locked_at: null }).eq("id", q.id);
+    await sb.from("tally_sync_queue").update({ status: "FAILED", last_error: failureMessage, tally_response: response, locked_at: null }).eq("id", q.id);
   }
   await sb.from("audit_logs").insert({
-    company_id: b.company_id, action: d.result === "SUCCESS" ? "TALLY_SYNCED" : "TALLY_SYNC_FAILED", entity_type: "purchase", entity_id: d.purchase_id,
-    metadata: { bridge: b.name, voucher_number: d.tally_voucher_number ?? null, error: d.error_message ?? null },
+    company_id: b.company_id, action: finalResult === "SUCCESS" ? "TALLY_SYNCED" : "TALLY_SYNC_FAILED", entity_type: "purchase", entity_id: d.purchase_id,
+    metadata: { bridge: b.name, voucher_number: d.tally_voucher_number ?? null, error: finalResult === "FAILED" ? failureMessage : null },
   });
-  return json({ ok: true });
+  return json({ ok: true, result: finalResult, ...(finalResult === "FAILED" ? { error_message: failureMessage } : {}) });
 }

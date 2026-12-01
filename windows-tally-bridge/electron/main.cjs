@@ -93,10 +93,14 @@ async function testTally(port) {
 }
 
 async function postJobResult(config, result) {
-  await apiRequest(config, '/api/public/tally-bridge/result', { method: 'POST', body: JSON.stringify(result) });
-  sendEvent(result.result === 'SUCCESS' ? 'success' : 'failure', result.result === 'SUCCESS'
+  const acknowledgement = await apiRequest(config, '/api/public/tally-bridge/result', { method: 'POST', body: JSON.stringify(result) });
+  const acceptedResult = acknowledgement?.already_synced === true || acknowledgement?.result === 'SUCCESS'
+    ? 'SUCCESS'
+    : acknowledgement?.result === 'FAILED' ? 'FAILED' : result.result;
+  const errorMessage = typeof acknowledgement?.error_message === 'string' ? acknowledgement.error_message : result.error_message;
+  sendEvent(acceptedResult === 'SUCCESS' ? 'success' : 'failure', acceptedResult === 'SUCCESS'
     ? `Purchase sent to TallyPrime${result.tally_voucher_number ? ` as voucher ${result.tally_voucher_number}` : ''}.`
-    : `Purchase was not confirmed in TallyPrime: ${result.error_message || 'Import was rejected.'}`);
+    : `Purchase was not confirmed in TallyPrime: ${errorMessage || 'Import was rejected.'}`);
   await writePending(null);
 }
 

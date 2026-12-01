@@ -26,29 +26,42 @@ function normalizeTallyPort(value, fallback = 9000) {
 }
 
 function parseTallyResponse(body) {
-  const text = String(body || '').trim();
+  const text = String(body || '').replace(/^\uFEFF/, '').trim();
   if (!text) return { ok: false, created: 0, altered: 0, errors: ['TallyPrime returned an empty response.'], voucherNumber: null };
-  if (text.startsWith('{')) {
+  if (text.startsWith('{') || text.startsWith('[')) {
     try {
       const parsed = JSON.parse(text);
-      const data = parsed?.body?.data ?? parsed?.data ?? parsed;
+      const normalizeKey = (key) => key.toLowerCase().replace(/[_-]/g, '');
       const value = (obj, keys) => {
-        for (const key of keys) {
-          if (obj && obj[key] !== undefined) return obj[key];
-        }
-        return undefined;
+        if (!obj || typeof obj !== 'object') return undefined;
+        const wanted = new Set(keys.map(normalizeKey));
+        const entry = Object.entries(obj).find(([key]) => wanted.has(normalizeKey(key)));
+        return entry?.[1];
       };
       const asNumber = (v) => Number.parseInt(String(v ?? '0'), 10) || 0;
-      const errorValue = value(data, ['lineerror', 'LINEERROR', 'errors', 'Errors']);
-      const errors = (Array.isArray(errorValue) ? errorValue : errorValue ? [errorValue] : []).map((item) => String(item).trim()).filter(Boolean);
+      const bodyData = value(value(parsed, ['body']), ['data']);
+      const data = bodyData ?? value(parsed, ['data']) ?? parsed;
+      const lineErrors = value(data, ['lineerror', 'lineerrors']);
+      const errorValue = value(data, ['errors', 'error']);
+      const toErrorList = (items) => (Array.isArray(items) ? items : items == null || items === '' ? [] : [items])
+        .map((item) => String(item).trim()).filter(Boolean);
+      const errors = toErrorList(lineErrors);
+      const numericErrorCount = typeof errorValue === 'number' || (typeof errorValue === 'string' && /^\d+$/.test(errorValue.trim()));
+      if (!numericErrorCount) errors.push(...toErrorList(errorValue));
       const created = asNumber(value(data, ['created', 'CREATED']));
       const altered = asNumber(value(data, ['altered', 'ALTERED']));
-      const voucherNumber = value(data, ['lastvchid', 'LASTVCHID', 'vouchernumber', 'VoucherNumber']);
-      const explicitErrors = asNumber(value(data, ['errors', 'ERRORS']));
+      const voucherNumber = value(data, ['lastvchid', 'lastvch_id', 'lastvchno', 'vouchernumber']);
+      const explicitErrors = asNumber(numericErrorCount ? errorValue : value(data, ['errorcount', 'error_count']));
       if (explicitErrors > 0 && errors.length === 0) errors.push('TallyPrime reported an import error.');
       return { ok: errors.length === 0 && created + altered > 0, created, altered, errors, voucherNumber: voucherNumber ? String(voucherNumber) : null };
     } catch {
-      return { ok: false, created: 0, altered: 0, errors: ['TallyPrime sent a response that could not be read.'], voucherNumber: null };
+      return {
+        ok: false,
+        created: 0,
+        altered: 0,
+        errors: ['TallyPrime returned malformed JSON and did not confirm whether the purchase was added. Check TallyPrime’s Purchase Register before retrying. If the voucher is absent, switch the connection mode to JSONEx or XML (fallback), then retry.'],
+        voucherNumber: null,
+      };
     }
   }
   const tag = (name) => text.match(new RegExp(`<${name}[^>]*>([^<]*)</${name}>`, 'i'))?.[1]?.trim();
