@@ -17,6 +17,14 @@ function normalizeServerUrl(value) {
   return url.origin;
 }
 
+function normalizeTallyPort(value, fallback = 9000) {
+  const port = Number(value ?? fallback);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('The Tally port is invalid. Check Connection settings in PurchaseFlow.');
+  }
+  return port;
+}
+
 function parseTallyResponse(body) {
   const text = String(body || '').trim();
   if (!text) return { ok: false, created: 0, altered: 0, errors: ['TallyPrime returned an empty response.'], voucherNumber: null };
@@ -67,4 +75,4 @@ function newRequestId() {
   return crypto.randomUUID();
 }
 
-module.exports = { normalizeServerUrl, parseTallyResponse, makeResult, newRequestId };
+module.exports = { normalizeServerUrl, normalizeTallyPort, parseTallyResponse, makeResult, newRequestId };

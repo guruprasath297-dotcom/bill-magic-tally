@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { normalizeServerUrl, parseTallyResponse, makeResult, newRequestId } = require('./core.cjs');
+const { normalizeServerUrl, normalizeTallyPort, parseTallyResponse, makeResult, newRequestId } = require('./core.cjs');
 
 const BRIDGE_VERSION = '1.0.0';
 const HEARTBEAT_MS = 45_000;
@@ -74,12 +74,13 @@ async function sendHeartbeat(config, tally) {
     body: JSON.stringify({ computer_name: require('node:os').hostname().slice(0, 120), bridge_version: BRIDGE_VERSION, tally_running: tally.running, tally_company: tally.company, tally_version: tally.version, ...(tally.error ? { error: tally.error } : {}) }),
   });
   lastHeartbeatAt = Date.now();
-  sendEvent('heartbeat', tally.running ? 'PurchaseFlow connected; TallyPrime is responding.' : 'PurchaseFlow connected; TallyPrime is not responding.');
+  sendEvent('heartbeat', tally.running
+    ? 'PurchaseFlow connected; TallyPrime is responding.'
+    : `PurchaseFlow connected; TallyPrime is not responding on port ${tally.port ?? 9000}.`);
 }
 
 async function testTally(port) {
-  const boundedPort = Number(port);
-  if (!Number.isInteger(boundedPort) || boundedPort < 1 || boundedPort > 65535) throw new Error('The Tally port is invalid. Check Connection settings in PurchaseFlow.');
+  const boundedPort = normalizeTallyPort(port);
   const probe = '<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>List of Companies</REPORTNAME><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES></REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>';
   const response = await fetch(`http://127.0.0.1:${boundedPort}`, {
     method: 'POST', headers: { 'content-type': 'text/xml; charset=utf-8', accept: 'application/xml, text/xml, application/json' }, body: probe,
@@ -88,7 +89,7 @@ async function testTally(port) {
   const body = await response.text();
   if (!response.ok) throw new Error(`TallyPrime responded with HTTP ${response.status}.`);
   if (!body.trim() || /<LINEERROR>|<ERRORS>\s*[1-9]/i.test(body)) throw new Error('TallyPrime returned an error while checking its connection.');
-  return { running: true, company: null, version: null };
+  return { running: true, company: null, version: null, port: boundedPort };
 }
 
 async function postJobResult(config, result) {
@@ -121,8 +122,7 @@ async function processJob(config, job) {
     throw new Error('PurchaseFlow sent an incomplete purchase. It was not sent to TallyPrime.');
   }
   if (!['XML', 'JSON', 'JSONEX'].includes(job.mode)) throw new Error('PurchaseFlow sent an unsupported Tally format.');
-  const port = Number(job.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('The Tally port is invalid. Check PurchaseFlow settings.');
+  const port = normalizeTallyPort(job.port);
   await writePending({ job });
   sendEvent('sending', `Sending a confirmed purchase to TallyPrime (${job.mode}).`, { purchaseId: job.purchase_id });
   let outcome;
@@ -144,9 +144,11 @@ async function processJob(config, job) {
 }
 
 async function tick(config) {
-  let tally = { running: false, company: null, version: null };
-  try { tally = await testTally(9000); } catch { /* the connection mode will use its configured port per job */ }
   if (Date.now() - lastHeartbeatAt >= HEARTBEAT_MS) {
+    const { tally_port: configuredPort } = await apiRequest(config, '/api/public/tally-bridge/config', { method: 'GET' });
+    const port = normalizeTallyPort(configuredPort);
+    let tally = { running: false, company: null, version: null, port };
+    try { tally = await testTally(port); } catch { /* the API status remains honest when Tally is unavailable */ }
     await sendHeartbeat(config, tally);
   }
   if (await deliverPending(config)) return;

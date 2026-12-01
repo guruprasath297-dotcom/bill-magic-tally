@@ -57,11 +57,21 @@ export async function handleHeartbeat(request: Request) {
   return json({ ok: true, status });
 }
 
+/** Returns only this authenticated bridge company's configured Tally port. */
+export async function handleBridgeConfig(request: Request) {
+  const b = await authenticateBridge(request);
+  if (b instanceof Response) return b;
+  const sb = await admin();
+  const { data: settings } = await sb.from("tally_settings").select("port").eq("company_id", b.company_id).maybeSingle();
+  return json({ tally_port: settings?.port ?? 9000 });
+}
+
 /** Claims up to `limit` READY jobs (plus its own stale SYNCING jobs) for this bridge's company and returns payloads. */
 export async function handleFetchJobs(request: Request) {
   const b = await authenticateBridge(request);
   if (b instanceof Response) return b;
-  const limit = Math.min(Math.max(Number(new URL(request.url).searchParams.get("limit")) || 10, 1), 25);
+  const url = new URL(request.url);
+  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 10, 1), 25);
   const sb = await admin();
   const { data: settings } = await sb.from("tally_settings").select("connection_mode, port, tally_company_name").eq("company_id", b.company_id).maybeSingle();
   const mode = (settings?.connection_mode ?? "JSON") as TallyMode;

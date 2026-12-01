@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeServerUrl, parseTallyResponse, makeResult } = require('../electron/core.cjs');
+const { normalizeServerUrl, normalizeTallyPort, parseTallyResponse, makeResult } = require('../electron/core.cjs');
 
 test('normalizes a secure PurchaseFlow address', () => {
   assert.equal(normalizeServerUrl('https://example.lovable.app/'), 'https://example.lovable.app');
@@ -9,6 +9,12 @@ test('normalizes a secure PurchaseFlow address', () => {
 test('rejects insecure non-local addresses and URL paths', () => {
   assert.throws(() => normalizeServerUrl('http://example.com'), /secure https/);
   assert.throws(() => normalizeServerUrl('https://example.com/settings'), /only the app address/);
+});
+
+test('uses the configured Tally port and defaults to 9000 only when none is set', () => {
+  assert.equal(normalizeTallyPort(9123), 9123);
+  assert.equal(normalizeTallyPort(undefined), 9000);
+  assert.throws(() => normalizeTallyPort(0), /Tally port is invalid/);
 });
 
 test('accepts XML only when Tally reports a created or altered voucher', () => {
