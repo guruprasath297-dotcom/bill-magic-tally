@@ -20,6 +20,8 @@ export const Route = createFileRoute("/_authenticated/products/$productId")({
       { name: "description", content: "Product details, stock movements and purchase history." },
       { property: "og:title", content: `Product — ${APP_NAME}` },
       { property: "og:description", content: "Product details, stock movements and purchase history." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: ProductDetail,

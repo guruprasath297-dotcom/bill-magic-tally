@@ -25,6 +25,8 @@ export const Route = createFileRoute("/_authenticated/purchases/$purchaseId")({
       { name: "description", content: "Verify, confirm and review a purchase bill." },
       { property: "og:title", content: `Purchase — ${APP_NAME}` },
       { property: "og:description", content: "Verify, confirm and review a purchase bill." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: PurchaseDetail,

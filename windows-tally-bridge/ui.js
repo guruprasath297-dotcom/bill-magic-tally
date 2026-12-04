@@ -49,11 +49,14 @@ window.bridge.onEvent((event) => {
   if (event.kind === 'started') setRunning(true);
   if (event.kind === 'stopped') setRunning(false);
   if (event.kind === 'heartbeat') {
-    const online = event.message.includes('TallyPrime is responding');
-    tallyState.textContent = online ? 'Responding' : 'Not responding';
-    tallyState.dataset.state = online ? 'online' : 'offline';
-    statusPill.dataset.state = 'running';
-    statusText.textContent = online ? 'Running · Tally connected' : 'Running · Tally offline';
+    const state = event.tallyStatus || (event.message.includes('is responding') || event.message.includes('connected successfully') ? 'CONNECTED' : 'CONNECTION_FAILED');
+    const labels = { CONNECTED: 'Connected', TALLY_ERROR: 'Tally error', HTTP_ERROR: 'HTTP error', INVALID_RESPONSE: 'Invalid response', CONNECTION_FAILED: 'Connection failed' };
+    const online = state === 'CONNECTED';
+    const label = labels[state] || 'Check activity';
+    tallyState.textContent = label;
+    tallyState.dataset.state = online ? 'online' : ['TALLY_ERROR', 'HTTP_ERROR', 'INVALID_RESPONSE'].includes(state) ? 'error' : 'offline';
+    statusPill.dataset.state = online ? 'running' : 'error';
+    statusText.textContent = online ? 'Running · Tally connected' : `Running · ${label}`;
   }
   if (event.kind === 'error') statusPill.dataset.state = 'error';
   if (event.kind === 'success' || event.kind === 'failure') tallyState.textContent = event.kind === 'success' ? 'Responding' : 'Check activity';

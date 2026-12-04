@@ -14,6 +14,8 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
       { name: "description", content: "Today's purchases, pending bills, suppliers and products at a glance." },
       { property: "og:title", content: `Dashboard — ${APP_NAME}` },
       { property: "og:description", content: "Today's purchases, pending bills, suppliers and products at a glance." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: Dashboard,

@@ -15,6 +15,8 @@ export const Route = createFileRoute("/login")({
       { name: "description", content: `Sign in to ${APP_NAME} to manage your purchase bills.` },
       { property: "og:title", content: `Sign in — ${APP_NAME}` },
       { property: "og:description", content: `Sign in to ${APP_NAME} to manage your purchase bills.` },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: LoginPage,

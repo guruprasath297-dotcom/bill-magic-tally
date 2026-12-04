@@ -25,6 +25,193 @@ function normalizeTallyPort(value, fallback = 9000) {
   return port;
 }
 
+const TALLY_HEALTH_TEXT = 'TallyPrime Server is Running';
+const TALLY_COMPANIES_PROBE = '<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>List of Companies</REPORTNAME><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES></REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>';
+
+function safeResponsePreview(body) {
+  return String(body ?? '').replace(/^\uFEFF/, '').replace(/\s+/g, ' ').trim().slice(0, 240);
+}
+
+function xmlDocumentInfo(body) {
+  const text = String(body ?? '').replace(/^\uFEFF/, '').trim();
+  if (!text) return { valid: false, error: 'TallyPrime returned an empty response.' };
+
+  const tokenPattern = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<\/?[A-Za-z_][\w.:-]*(?:\s+[^<>]*)?\s*\/?>/g;
+  const stack = [];
+  let root = null;
+  let rootCount = 0;
+  let cursor = 0;
+  let match;
+
+  while ((match = tokenPattern.exec(text)) !== null) {
+    const gap = text.slice(cursor, match.index);
+    if (/[<>]/.test(gap) || (!stack.length && gap.trim())) return { valid: false, error: 'TallyPrime returned malformed XML.' };
+    const token = match[0];
+    cursor = tokenPattern.lastIndex;
+
+    if (token.startsWith('<!--') || token.startsWith('<?') || token.startsWith('<!DOCTYPE')) continue;
+    if (token.startsWith('<![CDATA[')) {
+      if (!stack.length) return { valid: false, error: 'TallyPrime returned malformed XML.' };
+      continue;
+    }
+
+    const closing = token.match(/^<\/([A-Za-z_][\w.:-]*)\s*>$/);
+    if (closing) {
+      if (stack.pop() !== closing[1]) return { valid: false, error: 'TallyPrime returned malformed XML.' };
+      continue;
+    }
+
+    const opening = token.match(/^<([A-Za-z_][\w.:-]*)(?:\s+[^<>]*)?\s*\/?>$/);
+    if (!opening) return { valid: false, error: 'TallyPrime returned malformed XML.' };
+    if (!stack.length) {
+      root = opening[1];
+      rootCount += 1;
+    }
+    if (!/\/\s*>$/.test(token)) stack.push(opening[1]);
+  }
+
+  const tail = text.slice(cursor);
+  if (/[<>]/.test(tail) || (!stack.length && tail.trim()) || stack.length || rootCount !== 1) {
+    return { valid: false, error: 'TallyPrime returned malformed XML.' };
+  }
+
+  if (!root || !['ENVELOPE', 'RESPONSE'].includes(root.toUpperCase())) {
+    return { valid: false, error: 'TallyPrime returned an unexpected XML response.' };
+  }
+
+  return { valid: true, root };
+}
+
+function getNetworkErrorDetails(error) {
+  const chain = [];
+  let current = error;
+  while (current && typeof current === 'object' && chain.length < 6) {
+    chain.push(current);
+    current = current.cause;
+  }
+  const code = chain.map((item) => item.code).find((value) => typeof value === 'string');
+  const deepest = chain[chain.length - 1] || error;
+  const message = typeof deepest?.message === 'string' ? deepest.message : 'The network request failed.';
+  const timedOut = chain.some((item) => item.name === 'TimeoutError' || item.name === 'AbortError' || item.code === 'ETIMEDOUT');
+  let reason = 'Network error';
+  if (timedOut) reason = 'Connection timeout';
+  else if (code === 'ECONNREFUSED') reason = 'Connection refused';
+  else if (['ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) reason = 'DNS/network error';
+  return { code, reason, message };
+}
+
+function connectionFailure(error, port) {
+  const details = getNetworkErrorDetails(error);
+  const parts = [`TallyPrime connection failed: ${details.reason}.`];
+  if (details.code) parts.push(`Error code: ${details.code}.`);
+  if (details.message) parts.push(`Error message: ${details.message}.`);
+  const diagnostic = parts.join(' ').slice(0, 1000);
+  return { running: false, status: 'CONNECTION_FAILED', company: null, companyCount: 0, version: null, port, httpStatus: null, error: diagnostic, message: diagnostic };
+}
+
+function extractCompanies(body) {
+  const text = String(body ?? '');
+  const entries = [...text.matchAll(/<COMPANY\b([^>]*)>/gi)];
+  const names = entries.map((entry) => {
+    const attributeName = entry[1].match(/\bNAME\s*=\s*(["'])(.*?)\1/i)?.[2];
+    const closeIndex = text.indexOf('</COMPANY', entry.index + entry[0].length);
+    const contents = closeIndex >= 0 ? text.slice(entry.index + entry[0].length, closeIndex) : '';
+    const elementName = contents.match(/<NAME(?:\s[^>]*)?>([\s\S]*?)<\/NAME\s*>/i)?.[1];
+    const name = attributeName || elementName;
+    return name ? name.replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').trim() : null;
+  }).filter(Boolean);
+  return { count: entries.length, name: names[0] || null };
+}
+
+function httpFailure(response, body, port, healthReachable) {
+  const preview = safeResponsePreview(body);
+  const diagnostic = `TallyPrime returned HTTP ${response.status}. HTTP status: ${response.status}.${preview ? ` Response: ${preview}` : ''}`.slice(0, 1000);
+  return { running: Boolean(healthReachable || response.status >= 100), status: 'HTTP_ERROR', company: null, companyCount: 0, version: null, port, httpStatus: response.status, error: diagnostic, message: diagnostic };
+}
+
+async function checkTallyConnection(port, fetchImpl = globalThis.fetch) {
+  const boundedPort = normalizeTallyPort(port);
+  const url = `http://127.0.0.1:${boundedPort}`;
+  let healthReachable = false;
+  let healthMessage = '';
+  let healthDiagnostic = '';
+
+  try {
+    const health = await fetchImpl(url, {
+      method: 'GET',
+      headers: { accept: 'text/xml, application/xml, text/plain' },
+      signal: AbortSignal.timeout(3500),
+    });
+    const healthBody = await health.text();
+    if (health.ok && /<RESPONSE\b[^>]*>\s*TallyPrime Server is Running\s*<\/RESPONSE\s*>/i.test(healthBody.trim())) {
+      healthReachable = true;
+      healthMessage = TALLY_HEALTH_TEXT;
+    } else if (!health.ok) {
+      healthDiagnostic = `GET health check returned HTTP ${health.status}.${safeResponsePreview(healthBody) ? ` Response: ${safeResponsePreview(healthBody)}` : ''}`;
+    } else {
+      healthDiagnostic = `GET health check returned an unexpected response${safeResponsePreview(healthBody) ? `: ${safeResponsePreview(healthBody)}` : '.'}`;
+    }
+  } catch (error) {
+    healthDiagnostic = connectionFailure(error, boundedPort).error;
+  }
+
+  let response;
+  let body;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'text/xml; charset=utf-8', accept: 'application/xml, text/xml, application/json' },
+      body: TALLY_COMPANIES_PROBE,
+      signal: AbortSignal.timeout(3500),
+    });
+    body = await response.text();
+  } catch (error) {
+    const failure = connectionFailure(error, boundedPort);
+    if (healthReachable) {
+      failure.running = true;
+      failure.error = `${failure.error} The TallyPrime health endpoint did respond successfully.`.slice(0, 1000);
+      failure.message = failure.error;
+    } else if (healthDiagnostic && !failure.error.includes(healthDiagnostic)) {
+      failure.error = `${failure.error} GET health check: ${healthDiagnostic}`.slice(0, 1000);
+      failure.message = failure.error;
+    }
+    return failure;
+  }
+
+  if (!response.ok) {
+    const failure = httpFailure(response, body, boundedPort, healthReachable);
+    if (!healthReachable && healthDiagnostic) {
+      failure.error = `${failure.error} GET health check: ${healthDiagnostic}`.slice(0, 1000);
+      failure.message = failure.error;
+    }
+    return failure;
+  }
+
+  const text = String(body ?? '').replace(/^\uFEFF/, '').trim();
+  const lineErrors = [...text.matchAll(/<LINEERROR(?:\s[^>]*)?>([\s\S]*?)<\/LINEERROR\s*>/gi)].map((item) => item[1].replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (lineErrors.length) {
+    const diagnostic = `TallyPrime responded with an error: ${lineErrors.join('; ')} HTTP status: ${response.status}.`.slice(0, 1000);
+    return { running: true, status: 'TALLY_ERROR', company: null, companyCount: 0, version: null, port: boundedPort, httpStatus: response.status, error: diagnostic, message: diagnostic };
+  }
+
+  const xml = xmlDocumentInfo(text);
+  if (!xml.valid) {
+    const preview = safeResponsePreview(text);
+    const diagnostic = `${xml.error}${preview ? ` Response: ${preview}` : ''}`.slice(0, 1000);
+    return { running: healthReachable || response.status >= 200, status: 'INVALID_RESPONSE', company: null, companyCount: 0, version: null, port: boundedPort, httpStatus: response.status, error: diagnostic, message: diagnostic };
+  }
+
+  const companies = extractCompanies(text);
+  const detail = [
+    'TallyPrime connected successfully.',
+    `HTTP Status: ${response.status}.`,
+    ...(healthMessage ? [`TallyPrime health check successful. Response: ${healthMessage}.`] : []),
+    `TallyPrime XML test successful. Company count: ${companies.count}.`,
+    ...(companies.name ? [`Company detected: ${companies.name}.`] : []),
+  ].join(' ');
+  return { running: true, status: 'CONNECTED', company: companies.name, companyCount: companies.count, version: null, port: boundedPort, httpStatus: response.status, error: null, message: detail };
+}
+
 function parseTallyResponse(body) {
   const text = String(body || '').replace(/^\uFEFF/, '').trim();
   if (!text) return { ok: false, created: 0, altered: 0, errors: ['TallyPrime returned an empty response.'], voucherNumber: null };
@@ -88,4 +275,4 @@ function newRequestId() {
   return crypto.randomUUID();
 }
 
-module.exports = { normalizeServerUrl, normalizeTallyPort, parseTallyResponse, makeResult, newRequestId };
+module.exports = { normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, makeResult, newRequestId };

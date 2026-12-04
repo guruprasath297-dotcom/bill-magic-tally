@@ -1,9 +1,9 @@
 const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { normalizeServerUrl, normalizeTallyPort, parseTallyResponse, makeResult, newRequestId } = require('./core.cjs');
+const { normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, makeResult, newRequestId } = require('./core.cjs');
 
-const BRIDGE_VERSION = '1.0.0';
+const BRIDGE_VERSION = '1.0.1';
 const HEARTBEAT_MS = 45_000;
 const POLL_MS = 7_000;
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -74,22 +74,15 @@ async function sendHeartbeat(config, tally) {
     body: JSON.stringify({ computer_name: require('node:os').hostname().slice(0, 120), bridge_version: BRIDGE_VERSION, tally_running: tally.running, tally_company: tally.company, tally_version: tally.version, ...(tally.error ? { error: tally.error } : {}) }),
   });
   lastHeartbeatAt = Date.now();
-  sendEvent('heartbeat', tally.running
-    ? 'PurchaseFlow connected; TallyPrime is responding.'
-    : `PurchaseFlow connected; TallyPrime is not responding on port ${tally.port ?? 9000}.`);
+  sendEvent('heartbeat', tally.message || (tally.running ? 'TallyPrime connected successfully.' : 'TallyPrime connection failed.'), {
+    tallyStatus: tally.status || (tally.running ? 'CONNECTED' : 'CONNECTION_FAILED'),
+    tallyRunning: tally.running,
+    port: tally.port,
+  });
 }
 
 async function testTally(port) {
-  const boundedPort = normalizeTallyPort(port);
-  const probe = '<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>List of Companies</REPORTNAME><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES></REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>';
-  const response = await fetch(`http://127.0.0.1:${boundedPort}`, {
-    method: 'POST', headers: { 'content-type': 'text/xml; charset=utf-8', accept: 'application/xml, text/xml, application/json' }, body: probe,
-    signal: AbortSignal.timeout(3500),
-  });
-  const body = await response.text();
-  if (!response.ok) throw new Error(`TallyPrime responded with HTTP ${response.status}.`);
-  if (!body.trim() || /<LINEERROR>|<ERRORS>\s*[1-9]/i.test(body)) throw new Error('TallyPrime returned an error while checking its connection.');
-  return { running: true, company: null, version: null, port: boundedPort };
+  return checkTallyConnection(port);
 }
 
 async function postJobResult(config, result) {
@@ -149,10 +142,13 @@ async function processJob(config, job) {
 
 async function tick(config) {
   if (Date.now() - lastHeartbeatAt >= HEARTBEAT_MS) {
+    sendEvent('info', 'Checking PurchaseFlow connection.');
     const { tally_port: configuredPort } = await apiRequest(config, '/api/public/tally-bridge/config', { method: 'GET' });
     const port = normalizeTallyPort(configuredPort);
-    let tally = { running: false, company: null, version: null, port };
-    try { tally = await testTally(port); } catch { /* the API status remains honest when Tally is unavailable */ }
+    sendEvent('info', 'PurchaseFlow connected.');
+    sendEvent('info', `Tally configuration loaded. Tally port: ${port}.`);
+    sendEvent('info', `Checking TallyPrime at http://127.0.0.1:${port}`);
+    const tally = await testTally(port);
     await sendHeartbeat(config, tally);
   }
   if (await deliverPending(config)) return;

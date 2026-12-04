@@ -8,6 +8,8 @@ export const Route = createFileRoute("/")({
       { name: "description", content: "Scan purchase bills, review them, and keep them ready for TallyPrime." },
       { property: "og:title", content: `${APP_NAME} — ${APP_TAGLINE}` },
       { property: "og:description", content: "Scan purchase bills, review them, and keep them ready for TallyPrime." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   beforeLoad: () => {

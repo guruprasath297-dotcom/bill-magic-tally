@@ -24,6 +24,8 @@ export const Route = createFileRoute("/_authenticated/products/")({
       { name: "description", content: "Manage stock items, rates, GST and invoice name aliases." },
       { property: "og:title", content: `Products — ${APP_NAME}` },
       { property: "og:description", content: "Manage stock items, rates, GST and invoice name aliases." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: Products,

@@ -16,6 +16,8 @@ export const Route = createFileRoute("/signup")({
       { name: "description", content: `Create your ${APP_NAME} account and set up your company.` },
       { property: "og:title", content: `Create account — ${APP_NAME}` },
       { property: "og:description", content: `Create your ${APP_NAME} account and set up your company.` },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: SignupPage,

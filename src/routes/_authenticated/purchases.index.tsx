@@ -22,6 +22,8 @@ export const Route = createFileRoute("/_authenticated/purchases/")({
       { name: "description", content: "Purchase history with filters for date, supplier and status." },
       { property: "og:title", content: `Purchases — ${APP_NAME}` },
       { property: "og:description", content: "Purchase history with filters for date, supplier and status." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: Purchases,

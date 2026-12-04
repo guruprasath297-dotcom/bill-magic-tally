@@ -27,6 +27,8 @@ export const Route = createFileRoute("/_authenticated/suppliers/")({
       { name: "description", content: "Manage your suppliers, GSTINs and Tally ledger names." },
       { property: "og:title", content: `Suppliers — ${APP_NAME}` },
       { property: "og:description", content: "Manage your suppliers, GSTINs and Tally ledger names." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: Suppliers,

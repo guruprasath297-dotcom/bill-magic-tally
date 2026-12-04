@@ -15,6 +15,8 @@ export const Route = createFileRoute("/reset-password")({
       { name: "description", content: `Choose a new password for ${APP_NAME}.` },
       { property: "og:title", content: `Set new password — ${APP_NAME}` },
       { property: "og:description", content: `Choose a new password for ${APP_NAME}.` },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: ResetPage,

@@ -16,6 +16,8 @@ export const Route = createFileRoute("/forgot-password")({
       { name: "description", content: `Get a link to reset your ${APP_NAME} password.` },
       { property: "og:title", content: `Reset password — ${APP_NAME}` },
       { property: "og:description", content: `Get a link to reset your ${APP_NAME} password.` },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: ForgotPage,

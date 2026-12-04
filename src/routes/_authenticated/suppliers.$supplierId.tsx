@@ -19,6 +19,8 @@ export const Route = createFileRoute("/_authenticated/suppliers/$supplierId")({
       { name: "description", content: "Supplier details and purchase history." },
       { property: "og:title", content: `Supplier — ${APP_NAME}` },
       { property: "og:description", content: "Supplier details and purchase history." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: SupplierDetail,

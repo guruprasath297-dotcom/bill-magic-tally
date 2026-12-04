@@ -30,6 +30,8 @@ export const Route = createFileRoute("/_authenticated/scan")({
       { name: "description", content: "Photograph or upload a purchase bill to save it as a draft." },
       { property: "og:title", content: `Scan Purchase — ${APP_NAME}` },
       { property: "og:description", content: "Photograph or upload a purchase bill to save it as a draft." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: ScanPage,

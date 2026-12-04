@@ -14,10 +14,12 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 2. In TallyPrime, enable the HTTP/ODBC server and note its port (usually `9000`). The port must match **Tally Integration → Tally port** in PurchaseFlow. Local traffic stays on this PC (`127.0.0.1`).
 3. In PurchaseFlow, open **Tally Integration → Bridge management → Register Bridge**. Name this PC and copy the one-time token. Keep the token private; if it is lost, revoke this bridge and register another.
 4. Start `PurchaseFlow-Tally-Bridge.exe`. Paste the PurchaseFlow app address and the one-time token, then choose **Save settings**. The saved token is encrypted on this Windows PC.
-5. Choose **Start bridge**. Wait for the status to show that TallyPrime responds. The bridge checks the local Tally server and PurchaseFlow periodically.
+5. Choose **Start bridge**. The bridge checks PurchaseFlow's configured local Tally port, recognizes the standard TallyPrime HTTP health response, and verifies the existing XML company-list request. Recent activity includes the actual HTTP, XML, timeout, or network diagnostic if a check fails.
 6. Confirm a reviewed purchase in PurchaseFlow. It appears in the sync queue; after TallyPrime confirms the voucher, its state becomes **Synced** and the voucher number is shown.
 
 If an import fails, open **Recent activity** and the purchase queue's failure reason. Correct the supplier, stock item, ledger, or Tally settings before using **Retry**. A purchase is never reported successful just because the network request returned HTTP 200.
+
+The bridge reports distinct local check outcomes including **CONNECTED**, **TALLY_ERROR**, **HTTP_ERROR**, **INVALID_RESPONSE**, and **CONNECTION_FAILED**. The configured PurchaseFlow port is used; `9000` is only the default when no port is configured.
 
 ## Security and operation
 
@@ -29,12 +31,12 @@ If an import fails, open **Recent activity** and the purchase queue's failure re
 
 ## Building from source
 
-Requires Node.js 20+ on Windows or Linux.
+Requires Node.js 20+ on Windows or Linux. In PowerShell, use the commands below; in other terminals, replace `npm.cmd` with `npm`.
 
 ```sh
-npm install
-npm test
-npm run package:windows
+npm.cmd install
+npm.cmd test
+npm.cmd run package:windows
 ```
 
 The packaged app folder is created at `release/PurchaseFlow-Tally-Bridge-win32-x64/`. This is a portable Windows x64 app folder containing `PurchaseFlow-Tally-Bridge.exe`; zip the entire folder when transferring it to a Windows PC.

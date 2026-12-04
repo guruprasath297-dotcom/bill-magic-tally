@@ -18,6 +18,8 @@ export const Route = createFileRoute("/_authenticated/settings")({
       { name: "description", content: "Company details and account settings." },
       { property: "og:title", content: `Settings — ${APP_NAME}` },
       { property: "og:description", content: "Company details and account settings." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: SettingsPage,

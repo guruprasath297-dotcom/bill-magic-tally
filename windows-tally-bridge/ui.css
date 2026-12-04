@@ -52,6 +52,7 @@ input:focus { border-color: var(--blue); box-shadow: 0 0 0 2px #3b82f633; }
 .indicator-value { color: var(--muted); font-size: 12px; }
 .indicator-value[data-state="online"] { color: var(--green); }
 .indicator-value[data-state="offline"] { color: var(--amber); }
+.indicator-value[data-state="error"] { color: var(--red); }
 .run-controls { display: flex; gap: 8px; }
 .activity-section { padding: 22px 0 0; }
 .activity-heading { margin-bottom: 12px; }
