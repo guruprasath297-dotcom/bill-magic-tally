@@ -10,6 +10,7 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 - A persistent pending-result record so a purchase already accepted by TallyPrime can still be reported to PurchaseFlow after a temporary network interruption. If the program restarts during a send, it resumes the same voucher with its original remote id.
 - Optional Windows startup, disabled by default. When enabled, the bridge starts in the system tray after sign-in; closing the window while running hides it instead of stopping sync.
 - If a purchase response names a missing Stock Item, the bridge confirms the item is absent, creates only its exact name and supplied unit, verifies it, then retries the original voucher once with the same idempotency reference. It never creates units, stock groups, tax settings, godowns, or opening balances.
+- During Stock Item recovery, Recent activity shows a sanitized import summary with HTTP status, Tally status, created/altered/error counts, and any Tally line error. The purchase is not retried unless Tally confirms the master import and a follow-up lookup finds the exact item and unit.
 
 ## Setup
 
@@ -53,3 +54,5 @@ The packaged apps include their Electron runtime and do not require Node.js, npm
 ## Tally response rule
 
 Success requires `CREATED > 0` or `ALTERED > 0`, no `LINEERROR`, and no reported import errors. The existing PurchaseFlow job id is sent as Tally's remote idempotency reference so retries reuse the same purchase identity.
+
+Stock Item recovery uses Tally's `All Masters` import envelope and only the item name and supplied base unit. An import response without a successful count, or with a non-success Tally status, is rejected before the follow-up lookup and purchase retry.

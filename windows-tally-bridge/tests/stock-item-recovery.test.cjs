@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { processPurchaseWithStockRecovery, parseTallyResponse } = require('../electron/core.cjs');
+const { buildStockItemImportRequest, processPurchaseWithStockRecovery, parseTallyResponse } = require('../electron/core.cjs');
 
 const mockResponse = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => body });
 const emptyStockList = '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA /></BODY></ENVELOPE>';
@@ -49,6 +49,31 @@ function recoveryResponses({ name, unit, voucherNumber = 'PV-501' } = {}) {
   ];
 }
 
+test('builds the documented All Masters Stock Item import request for the selected company', () => {
+  const xml = buildStockItemImportRequest(
+    { name: 'Dazzy Bolivia Box 5/30pcs 18*1', unit: 'PCS' },
+    'THAMARAI STORE - 2026 - 2027',
+  );
+  assert.match(xml, /<TALLYREQUEST>Import Data<\/TALLYREQUEST>/);
+  assert.match(xml, /<TYPE>Data<\/TYPE><ID>All Masters<\/ID>/);
+  assert.match(xml, /<IMPORTDATA><REQUESTDESC><REPORTNAME>All Masters<\/REPORTNAME>/);
+  assert.match(xml, /<REQUESTDATA><TALLYMESSAGE[^>]*><STOCKITEM Action="Create">/);
+  assert.match(xml, /<SVCURRENTCOMPANY>THAMARAI STORE - 2026 - 2027<\/SVCURRENTCOMPANY>/);
+  assert.match(xml, /<NAME>Dazzy Bolivia Box 5\/30pcs 18\*1<\/NAME>/);
+  assert.match(xml, /<BASEUNITS>PCS<\/BASEUNITS>/);
+  assert.doesNotMatch(xml, /<PARENT>|<OPENING(?:BALANCE|RATE|VALUE)>|<GODOWN>|GSTDETAILS/);
+});
+
+test('XML-escapes the item name, unit, and company in the Stock Item request', () => {
+  const xml = buildStockItemImportRequest(
+    { name: `A & <B> "C" 'D'`, unit: 'P&<CS>' },
+    `THAMARAI & STORE`,
+  );
+  assert.match(xml, /<NAME>A &amp; &lt;B&gt; &quot;C&quot; &apos;D&apos;<\/NAME>/);
+  assert.match(xml, /<BASEUNITS>P&amp;&lt;CS&gt;<\/BASEUNITS>/);
+  assert.match(xml, /<SVCURRENTCOMPANY>THAMARAI &amp; STORE<\/SVCURRENTCOMPANY>/);
+});
+
 test('existing Stock Item purchases succeed without a lookup or create', async () => {
   const job = makeJob();
   const { outcome, requests } = await runWithResponses(job, [mockResponse(200, successfulVoucherResponse())]);
@@ -70,6 +95,8 @@ test('missing Stock Item is queried, created with only the supplied name and uni
   assert.match(createRequest, /<SVCURRENTCOMPANY>Sample Traders<\/SVCURRENTCOMPANY>/);
   assert.doesNotMatch(createRequest, /<PARENT>|<OPENING(?:BALANCE|RATE|VALUE)>|<GODOWN>|GSTDETAILS/);
   assert.ok(events.includes('Stock Item not found: Dazzy Bolivia Box 5/30pcs 18*1'));
+  assert.ok(events.includes('Creating Stock Item in TallyPrime: Dazzy Bolivia Box 5/30pcs 18*1'));
+  assert.ok(events.some((event) => event.includes('Stock Item creation response: HTTP=200, STATUS=not reported, CREATED=1, ALTERED=0, ERRORS=0')));
   assert.ok(events.includes('Stock Item created successfully.'));
 });
 
@@ -93,11 +120,60 @@ test('Stock Item creation failure returns Tally’s actual error and does not re
     mockResponse(200, missingItemResponse()),
     mockResponse(200, emptyStockList),
     mockResponse(200, '<RESPONSE><CREATED>0</CREATED><ERRORS>1</ERRORS><LINEERROR>Unit "PCS" does not exist</LINEERROR></RESPONSE>'),
-    mockResponse(200, emptyStockList),
   ]);
   assert.equal(outcome.ok, false);
   assert.match(outcome.errors.join(' '), /Unit "PCS" does not exist/);
+  assert.equal(requests.length, 3);
   assert.equal(requests.filter((request) => request.init.body.includes('<VOUCHER')).length, 1);
+});
+
+test('HTTP 200 with a Stock Item import error logs actual counts and stops before verification or retry', async () => {
+  const { outcome, requests, events } = await runWithResponses(makeJob(), [
+    mockResponse(200, missingItemResponse()),
+    mockResponse(200, emptyStockList),
+    mockResponse(200, '<RESPONSE><CREATED>0</CREATED><ALTERED>0</ALTERED><ERRORS>1</ERRORS><LINEERROR>Unit "PCS" does not exist</LINEERROR></RESPONSE>'),
+  ]);
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.errors.join(' '), /Unit "PCS" does not exist/);
+  assert.ok(events.some((event) => event.includes('Stock Item creation response: HTTP=200') && event.includes('CREATED=0') && event.includes('ERRORS=1') && event.includes('Unit "PCS" does not exist')));
+  assert.equal(requests.length, 3);
+});
+
+test('HTTP 200 without created or altered counts is not treated as Stock Item success', async () => {
+  const { outcome, requests, events } = await runWithResponses(makeJob(), [
+    mockResponse(200, missingItemResponse()),
+    mockResponse(200, emptyStockList),
+    mockResponse(200, '<RESPONSE><CREATED>0</CREATED><ALTERED>0</ALTERED><ERRORS>0</ERRORS></RESPONSE>'),
+    mockResponse(200, itemStockList()),
+  ]);
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.errors.join(' '), /did not confirm that the Stock Item was created/i);
+  assert.equal(requests.length, 3);
+  assert.equal(events.includes('Stock Item created successfully.'), false);
+});
+
+test('a confirmed Stock Item import must be verified before the purchase is retried', async () => {
+  const { outcome, requests } = await runWithResponses(makeJob(), [
+    mockResponse(200, missingItemResponse()),
+    mockResponse(200, emptyStockList),
+    mockResponse(200, createdMasterResponse),
+    mockResponse(200, emptyStockList),
+  ]);
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.errors.join(' '), /not found in Tally after the import/i);
+  assert.equal(requests.length, 4);
+  assert.equal(requests.filter((request) => request.init.body.includes('<VOUCHER')).length, 1);
+});
+
+test('a rejected Stock Item import status is a failure even if counts claim creation', async () => {
+  const { outcome, requests } = await runWithResponses(makeJob(), [
+    mockResponse(200, missingItemResponse()),
+    mockResponse(200, emptyStockList),
+    mockResponse(200, '<ENVELOPE><HEADER><STATUS>0</STATUS></HEADER><BODY><CREATED>1</CREATED><ALTERED>0</ALTERED><ERRORS>0</ERRORS></BODY></ENVELOPE>'),
+  ]);
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.errors.join(' '), /reported import status 0/i);
+  assert.equal(requests.length, 3);
 });
 
 test('failed purchase retry returns its actual error and is not retried again', async () => {

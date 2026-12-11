@@ -11,4 +11,5 @@
 - [x] Phase 9: Windows Bridge Tally health/XML diagnostics, status details, version 1.0.1, and automated coverage
 - [x] Phase 10: Configure Windows x64 installer/portable builds, secure optional startup, and tray operation for the Windows Bridge
 - [x] Build portable Windows x64 Bridge 1.0.5 with missing-stock-item recovery, tests, and packaged verification
+- [x] Add sanitized Tally Stock Item import diagnostics and require confirmed creation plus exact-item verification before purchase retry (portable Bridge 1.0.6)
 - [ ] Build/verify the setup installer on Windows and confirm a real TallyPrime purchase sync (requires the user's Windows PC and TallyPrime)

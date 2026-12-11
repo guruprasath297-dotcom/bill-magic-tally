@@ -154,6 +154,36 @@ function extractLineErrors(body) {
     .filter(Boolean);
 }
 
+function extractImportStatus(body) {
+  return String(body ?? '').match(/<STATUS(?:\s[^>]*)?>([^<]*)<\/STATUS\s*>/i)?.[1]?.trim() || null;
+}
+
+function extractReportedErrorCount(body, parsedErrorCount) {
+  const rawCount = String(body ?? '').match(/<ERRORS(?:\s[^>]*)?>([^<]*)<\/ERRORS\s*>/i)?.[1]?.trim();
+  const count = Number.parseInt(rawCount ?? '', 10);
+  return Number.isFinite(count) ? Math.max(count, parsedErrorCount) : parsedErrorCount;
+}
+
+function sanitizeActivityText(value) {
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ')
+    .replace(/\btb_[a-f0-9]{64}\b/gi, '[redacted bridge token]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .trim().slice(0, 240);
+}
+
+function stockItemImportResponseSummary(response, parsed, tallyStatus, errorCount) {
+  const fields = [
+    `HTTP=${response.status}`,
+    `STATUS=${tallyStatus ?? 'not reported'}`,
+    `CREATED=${parsed.created}`,
+    `ALTERED=${parsed.altered}`,
+    `ERRORS=${errorCount}`,
+  ];
+  const details = [...new Set(parsed.errors.map(sanitizeActivityText).filter(Boolean))];
+  if (details.length) fields.push(`DETAIL=${details.join('; ').slice(0, 320)}`);
+  return `Stock Item creation response: ${fields.join(', ')}`;
+}
+
 function extractMissingStockItem(errors) {
   for (const error of errors) {
     const text = decodeXmlText(error);
@@ -279,7 +309,7 @@ async function withStockItemLock(key, operation) {
   }
 }
 
-async function ensureStockItem(job, item, fetchImpl) {
+function ensureStockItem(job, item, fetchImpl, onActivity = () => {}) {
   const port = normalizeTallyPort(job.port);
   const tallyCompany = typeof job.tally_company === 'string' ? job.tally_company : null;
   const lockKey = `${port}\u0000${tallyCompany ?? ''}\u0000${normalizeStockIdentity(item.name)}`;
@@ -297,6 +327,7 @@ async function ensureStockItem(job, item, fetchImpl) {
 
     let createResponse;
     try {
+      onActivity(`Creating Stock Item in TallyPrime: ${item.name}`);
       createResponse = await postXml(port, buildStockItemImportRequest(item, tallyCompany), fetchImpl);
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'The Stock Item import request failed.';
@@ -306,6 +337,18 @@ async function ensureStockItem(job, item, fetchImpl) {
     const created = createResponse.ok ? parseTallyResponse(createResponse.text) : {
       ok: false, created: 0, altered: 0, errors: [`TallyPrime returned HTTP ${createResponse.status}.${safeResponsePreview(createResponse.text) ? ` Response: ${safeResponsePreview(createResponse.text)}` : ''}`], voucherNumber: null, missingStockItem: null,
     };
+    const tallyStatus = extractImportStatus(createResponse.text);
+    const errorCount = extractReportedErrorCount(createResponse.text, created.errors.length);
+    if (tallyStatus && tallyStatus !== '1') {
+      created.errors.push(`TallyPrime reported import status ${tallyStatus}.`);
+      created.ok = false;
+    }
+    onActivity(stockItemImportResponseSummary(createResponse, created, tallyStatus, errorCount));
+    if (!createResponse.ok || !created.ok || created.created + created.altered === 0) {
+      const createReason = created.errors.join('; ') || 'TallyPrime did not confirm that the Stock Item was created.';
+      return { ok: false, created: false, error: `Could not create Stock Item "${item.name}": ${createReason}`, response: createResponse.text };
+    }
+
     let verifiedItems;
     try {
       verifiedItems = await readTallyStockItems(port, tallyCompany, fetchImpl);
@@ -365,7 +408,7 @@ async function processPurchaseWithStockRecovery(job, fetchImpl = globalThis.fetc
   const metadata = resolveStockItemMetadata(job.stock_items, missingName);
   if (!metadata.ok) return { ...first, errors: [...first.errors, metadata.error] };
 
-  const ensured = await ensureStockItem(job, metadata.item, fetchImpl);
+  const ensured = await ensureStockItem(job, metadata.item, fetchImpl, onActivity);
   if (!ensured.ok) {
     onActivity(`Could not create Stock Item: ${ensured.error}`);
     return { ...first, errors: [...first.errors, ensured.error], response: ensured.response || first.response };
