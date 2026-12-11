@@ -16,7 +16,7 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 2. In TallyPrime, enable the HTTP/ODBC server and note its port (usually `9000`). The port must match **Tally Integration → Tally port** in PurchaseFlow. Local traffic stays on this PC (`127.0.0.1`).
 3. In PurchaseFlow, open **Tally Integration → Bridge management → Register Bridge**. Name this PC and copy the one-time token. Keep the token private; if it is lost, revoke this bridge and register another.
 4. Install from `PurchaseFlow-Tally-Bridge-Setup.exe`, or run `PurchaseFlow-Tally-Bridge.exe` directly. Paste the PurchaseFlow app address and one-time token, then choose **Save settings**. The saved token is encrypted on this Windows PC.
-5. Choose **Start bridge**. The bridge checks PurchaseFlow's configured local Tally port, recognizes the standard TallyPrime HTTP health response, and verifies the existing XML company-list request. Recent activity includes the actual HTTP, XML, timeout, or network diagnostic if a check fails.
+5. Choose **Start bridge**. The bridge checks PurchaseFlow's configured local Tally port, recognizes the standard TallyPrime HTTP health response, and verifies the company list using Tally's Export/Collection XML request. Recent activity includes the actual HTTP, XML, timeout, or network diagnostic if a check fails.
 6. Confirm a reviewed purchase in PurchaseFlow. It appears in the sync queue; after TallyPrime confirms the voucher, its state becomes **Synced** and the voucher number is shown.
 7. If desired, enable **Start bridge when Windows starts** before saving settings. It is off by default.
 
