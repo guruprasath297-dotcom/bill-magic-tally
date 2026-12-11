@@ -9,6 +9,7 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 - Token storage encrypted with Windows secure storage (Electron `safeStorage`). The token is never returned to the interface after saving and is never written to activity logs.
 - A persistent pending-result record so a purchase already accepted by TallyPrime can still be reported to PurchaseFlow after a temporary network interruption. If the program restarts during a send, it resumes the same voucher with its original remote id.
 - Optional Windows startup, disabled by default. When enabled, the bridge starts in the system tray after sign-in; closing the window while running hides it instead of stopping sync.
+- If a purchase response names a missing Stock Item, the bridge confirms the item is absent, creates only its exact name and supplied unit, verifies it, then retries the original voucher once with the same idempotency reference. It never creates units, stock groups, tax settings, godowns, or opening balances.
 
 ## Setup
 
@@ -20,7 +21,7 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 6. Confirm a reviewed purchase in PurchaseFlow. It appears in the sync queue; after TallyPrime confirms the voucher, its state becomes **Synced** and the voucher number is shown.
 7. If desired, enable **Start bridge when Windows starts** before saving settings. It is off by default.
 
-If an import fails, open **Recent activity** and the purchase queue's failure reason. Correct the supplier, stock item, ledger, or Tally settings before using **Retry**. A purchase is never reported successful just because the network request returned HTTP 200.
+If an import fails, open **Recent activity** and the purchase queue's failure reason. Missing-item recovery stops if the product unit is absent, a similar name exists, or Tally rejects the master. Correct the supplier, stock item, ledger, or Tally settings before using **Retry**. A purchase is never reported successful just because the network request returned HTTP 200.
 
 The bridge reports distinct local check outcomes including **CONNECTED**, **TALLY_ERROR**, **HTTP_ERROR**, **INVALID_RESPONSE**, and **CONNECTION_FAILED**. The configured PurchaseFlow port is used; `9000` is only the default when no port is configured.
 

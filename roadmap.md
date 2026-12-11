@@ -10,4 +10,5 @@
 - [x] Phase 8: reports + exports, audit log page, security locks, pagination/search, photo shrinking, offline banner, mobile flow test
 - [x] Phase 9: Windows Bridge Tally health/XML diagnostics, status details, version 1.0.1, and automated coverage
 - [x] Phase 10: Configure Windows x64 installer/portable builds, secure optional startup, and tray operation for the Windows Bridge
-- [ ] Build and verify Windows EXEs on Windows, then validate a real Tally sync on the user's PC
+- [x] Build portable Windows x64 Bridge 1.0.5 with missing-stock-item recovery, tests, and packaged verification
+- [ ] Build/verify the setup installer on Windows and confirm a real TallyPrime purchase sync (requires the user's Windows PC and TallyPrime)

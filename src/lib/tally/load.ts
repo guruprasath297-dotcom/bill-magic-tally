@@ -2,10 +2,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import type { TallyPurchaseInput } from "./types";
 
+export function resolveTallyUnit(productUnit: string | null, purchaseItemUnit: string | null) {
+  const preferred = productUnit?.trim();
+  const fallback = purchaseItemUnit?.trim();
+  return preferred || fallback || null;
+}
+
 /** Loads a purchase as Tally input. Always filtered by company to keep companies isolated. */
 export async function loadPurchaseInput(sb: SupabaseClient<Database>, companyId: string, purchaseId: string): Promise<TallyPurchaseInput> {
   const { data: inv, error } = await sb.from("purchase_invoices")
-    .select("id, company_id, invoice_number, invoice_date, taxable_amount, cgst, sgst, igst, cess, round_off, grand_total, suppliers(name, gstin, tally_ledger_name), purchase_items(raw_product_name, quantity, free_quantity, rate, taxable_amount, products(name, unit, tally_stock_item_name))")
+    .select("id, company_id, invoice_number, invoice_date, taxable_amount, cgst, sgst, igst, cess, round_off, grand_total, suppliers(name, gstin, tally_ledger_name), purchase_items(raw_product_name, unit, quantity, free_quantity, rate, taxable_amount, products(name, unit, tally_stock_item_name))")
     .eq("id", purchaseId).eq("company_id", companyId).single();
   if (error || !inv) throw new Error("Purchase not found.");
   const s = inv.suppliers as { name: string; gstin: string | null; tally_ledger_name: string | null } | null;
@@ -15,7 +21,7 @@ export async function loadPurchaseInput(sb: SupabaseClient<Database>, companyId:
     supplier: { name: s?.name ?? "", gstin: s?.gstin ?? null, ledgerName: s?.tally_ledger_name ?? null },
     items: (inv.purchase_items ?? []).map((it) => {
       const p = it.products as { name: string; unit: string | null; tally_stock_item_name: string | null } | null;
-      return { name: p?.name ?? it.raw_product_name ?? "", stockItemName: p?.tally_stock_item_name ?? null, unit: p?.unit ?? null,
+      return { name: p?.name ?? it.raw_product_name ?? "", stockItemName: p?.tally_stock_item_name ?? null, unit: resolveTallyUnit(p?.unit ?? null, it.unit ?? null),
         quantity: Number(it.quantity), freeQuantity: Number(it.free_quantity), rate: Number(it.rate), taxableAmount: Number(it.taxable_amount) };
     }),
     totals: { taxable: Number(inv.taxable_amount), cgst: Number(inv.cgst), sgst: Number(inv.sgst), igst: Number(inv.igst), cess: Number(inv.cess), roundOff: Number(inv.round_off), grandTotal: Number(inv.grand_total) },

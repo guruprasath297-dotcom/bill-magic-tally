@@ -97,7 +97,11 @@ export async function handleFetchJobs(request: Request) {
         continue;
       }
       await sb.from("audit_logs").insert({ company_id: b.company_id, action: "TALLY_SYNC_STARTED", entity_type: "purchase", entity_id: r.purchase_id, metadata: { bridge: b.name, attempt: r.attempts + 1 } });
-      jobs.push({ job_id: r.id, purchase_id: r.purchase_id, idempotency_key: r.idempotency_key, mode, port: settings?.port ?? 9000, payload: prep.payload });
+      jobs.push({
+        job_id: r.id, purchase_id: r.purchase_id, idempotency_key: r.idempotency_key, mode,
+        port: settings?.port ?? 9000, payload: prep.payload, tally_company: settings?.tally_company_name ?? null,
+        stock_items: input.items.map((item) => ({ stock_item_name: item.stockItemName || item.name, unit: item.unit })),
+      });
     } catch (e) {
       await sb.from("tally_sync_queue").update({ status: "FAILED", last_error: e instanceof Error ? e.message : "Could not prepare voucher.", locked_at: null }).eq("id", r.id);
     }

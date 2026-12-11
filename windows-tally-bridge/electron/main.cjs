@@ -1,9 +1,9 @@
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, makeResult, newRequestId } = require('./core.cjs');
+const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, processPurchaseWithStockRecovery, makeResult, newRequestId } = require('./core.cjs');
 
-const BRIDGE_VERSION = '1.0.3';
+const BRIDGE_VERSION = '1.0.5';
 const HEARTBEAT_MS = 45_000;
 const POLL_MS = 7_000;
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -121,22 +121,10 @@ async function processJob(config, job) {
     throw new Error('PurchaseFlow sent an incomplete purchase. It was not sent to TallyPrime.');
   }
   if (!['XML', 'JSON', 'JSONEX'].includes(job.mode)) throw new Error('PurchaseFlow sent an unsupported Tally format.');
-  const port = normalizeTallyPort(job.port);
+  normalizeTallyPort(job.port);
   await writePending({ job });
   sendEvent('sending', `Sending a confirmed purchase to TallyPrime (${job.mode}).`, { purchaseId: job.purchase_id });
-  let outcome;
-  try {
-    const response = await fetch(`http://127.0.0.1:${port}`, {
-      method: 'POST', headers: { 'content-type': job.mode === 'XML' ? 'text/xml; charset=utf-8' : 'application/json; charset=utf-8', accept: 'application/xml, text/xml, application/json' },
-      body: job.payload, signal: AbortSignal.timeout(60_000),
-    });
-    const responseText = await response.text();
-    const parsed = response.ok ? parseTallyResponse(responseText) : { ok: false, created: 0, altered: 0, errors: [`TallyPrime returned HTTP ${response.status}.`], voucherNumber: null };
-    if (!parsed.ok && parsed.errors.length === 0) parsed.errors.push('TallyPrime did not confirm that it created or changed the purchase.');
-    outcome = { ...parsed, response: responseText.slice(0, 40_000) };
-  } catch (error) {
-    outcome = { ok: false, created: 0, altered: 0, errors: [error?.name === 'TimeoutError' ? 'TallyPrime did not respond within 60 seconds.' : 'Could not reach TallyPrime on the configured local port.'], response: null, voucherNumber: null };
-  }
+  const outcome = await processPurchaseWithStockRecovery(job, globalThis.fetch, (message) => sendEvent('info', message));
   const result = makeResult(job, outcome);
   await writePending({ result });
   await postJobResult(config, result);
