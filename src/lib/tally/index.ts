@@ -10,10 +10,10 @@ export { TallyClient, isBridgeOnline } from "./client";
 export { idempotencyKey } from "./voucherBuilder";
 
 /** Purchase -> voucher -> wire payload for the chosen mode. */
-export function preparePurchasePayload(p: TallyPurchaseInput, mode: TallyMode, tallyCompany: string | null) {
+export function preparePurchasePayload(p: TallyPurchaseInput, mode: TallyMode, tallyCompany: string | null, ledgerMappings: Record<string, string> = {}) {
   const inputErrors = validatePurchaseInput(p);
   if (inputErrors.length) return { ok: false as const, errors: inputErrors };
-  const voucher = buildPurchaseVoucher(p);
+  const voucher = buildPurchaseVoucher(p, ledgerMappings);
   const errors = validateVoucher(voucher);
   if (errors.length) return { ok: false as const, errors };
   const payload = mode === "XML" ? toTallyXml(voucher, tallyCompany)

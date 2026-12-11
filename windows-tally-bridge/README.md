@@ -7,10 +7,11 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 - `PurchaseFlow-Tally-Bridge-Setup.exe`: x64 Windows installer for Program Files, with Start Menu and desktop shortcuts plus an uninstall entry.
 - `PurchaseFlow-Tally-Bridge.exe`: x64 portable Electron application; it is a packaged app, not a renamed Electron runtime.
 - Token storage encrypted with Windows secure storage (Electron `safeStorage`). The token is never returned to the interface after saving and is never written to activity logs.
+- PurchaseFlow keeps company-specific mappings for its standard purchase, GST, and round-off Ledgers and reuses them on later vouchers.
 - A persistent pending-result record so a purchase already accepted by TallyPrime can still be reported to PurchaseFlow after a temporary network interruption. If the program restarts during a send, it resumes the same voucher with its original remote id.
 - Optional Windows startup, disabled by default. When enabled, the bridge starts in the system tray after sign-in; closing the window while running hides it instead of stopping sync.
-- If a purchase response names a missing Stock Item, the bridge confirms the item is absent, creates only its exact name and supplied unit, verifies it, then retries the original voucher once with the same idempotency reference. It never creates units, stock groups, tax settings, godowns, or opening balances.
-- During Stock Item recovery, Recent activity shows a sanitized import summary with HTTP status, Tally status, created/altered/error counts, and any Tally line error. The purchase is not retried unless Tally confirms the master import and a follow-up lookup finds the exact item and unit.
+- When Tally reports a missing Stock Item or Ledger, the bridge returns a structured “not found” result and leaves the purchase waiting in PurchaseFlow. It never creates a master on its own.
+- A master is created only after an authorized user approves it in PurchaseFlow and supplies the required group/unit details. The Bridge first checks for an exact existing master, validates Tally’s import reply, verifies the created master, and only then retries the original purchase once with the same idempotency reference.
 
 ## Setup
 
@@ -22,7 +23,7 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 6. Confirm a reviewed purchase in PurchaseFlow. It appears in the sync queue; after TallyPrime confirms the voucher, its state becomes **Synced** and the voucher number is shown.
 7. If desired, enable **Start bridge when Windows starts** before saving settings. It is off by default.
 
-If an import fails, open **Recent activity** and the purchase queue's failure reason. Missing-item recovery stops if the product unit is absent, a similar name exists, or Tally rejects the master. Correct the supplier, stock item, ledger, or Tally settings before using **Retry**. A purchase is never reported successful just because the network request returned HTTP 200.
+If an import needs a missing Ledger or Stock Item, open the purchase in PurchaseFlow and choose an existing master or explicitly approve a new one. The Bridge never creates masters from a Tally error alone. Tally rejection details remain visible, the purchase stays pending for resolution, and a purchase is never reported successful just because the network request returned HTTP 200.
 
 The bridge reports distinct local check outcomes including **CONNECTED**, **TALLY_ERROR**, **HTTP_ERROR**, **INVALID_RESPONSE**, and **CONNECTION_FAILED**. The configured PurchaseFlow port is used; `9000` is only the default when no port is configured.
 
@@ -55,4 +56,4 @@ The packaged apps include their Electron runtime and do not require Node.js, npm
 
 Success requires `CREATED > 0` or `ALTERED > 0`, no `LINEERROR`, and no reported import errors. The existing PurchaseFlow job id is sent as Tally's remote idempotency reference so retries reuse the same purchase identity.
 
-Stock Item recovery uses Tally's `All Masters` import envelope and only the item name and supplied base unit. An import response without a successful count, or with a non-success Tally status, is rejected before the follow-up lookup and purchase retry.
+User-approved master creation uses Tally's `All Masters` import envelope, the fields confirmed in PurchaseFlow, and the configured company/port. An import response without a successful count, or with a non-success Tally status, is rejected before the follow-up lookup and purchase retry. A missing Ledger or Stock Item never triggers creation without a new user-approved action.

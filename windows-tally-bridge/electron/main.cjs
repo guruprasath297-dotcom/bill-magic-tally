@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, processPurchaseWithStockRecovery, makeResult, newRequestId } = require('./core.cjs');
 
-const BRIDGE_VERSION = '1.0.6';
+const BRIDGE_VERSION = '1.0.7';
 const HEARTBEAT_MS = 45_000;
 const POLL_MS = 7_000;
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -89,13 +89,25 @@ async function testTally(port) {
 
 async function postJobResult(config, result) {
   const acknowledgement = await apiRequest(config, '/api/public/tally-bridge/result', { method: 'POST', body: JSON.stringify(result) });
+  if (acknowledgement?.ignored_stale === true) {
+    sendEvent('info', 'An older Tally response was ignored; PurchaseFlow has a newer attempt queued.');
+    await writePending(null);
+    return;
+  }
   const acceptedResult = acknowledgement?.already_synced === true || acknowledgement?.result === 'SUCCESS'
     ? 'SUCCESS'
-    : acknowledgement?.result === 'FAILED' ? 'FAILED' : result.result;
+    : ['FAILED', 'MASTER_NOT_FOUND', 'MASTER_CREATE_FAILED'].includes(acknowledgement?.result) ? acknowledgement.result : result.result;
   const errorMessage = typeof acknowledgement?.error_message === 'string' ? acknowledgement.error_message : result.error_message;
-  sendEvent(acceptedResult === 'SUCCESS' ? 'success' : 'failure', acceptedResult === 'SUCCESS'
-    ? `Purchase sent to TallyPrime${result.tally_voucher_number ? ` as voucher ${result.tally_voucher_number}` : ''}.`
-    : `Purchase was not confirmed in TallyPrime: ${errorMessage || 'Import was rejected.'}`);
+  if (acceptedResult === 'SUCCESS') {
+    sendEvent('success', `Purchase sent to TallyPrime${result.tally_voucher_number ? ` as voucher ${result.tally_voucher_number}` : ''}.`);
+  } else if (acceptedResult === 'MASTER_NOT_FOUND' || acceptedResult === 'MASTER_CREATE_FAILED') {
+    const resolution = result.master_resolution;
+    const masterLabel = resolution?.master_type === 'LEDGER' ? 'Ledger' : 'Stock Item';
+    const name = typeof resolution?.requested_name === 'string' ? ` “${resolution.requested_name}”` : '';
+    sendEvent('info', `${masterLabel}${name} needs your approval in PurchaseFlow. The purchase remains pending${errorMessage ? `: ${errorMessage}` : '.'}`);
+  } else {
+    sendEvent('failure', `Purchase was not confirmed in TallyPrime: ${errorMessage || 'Import was rejected.'}`);
+  }
   await writePending(null);
 }
 

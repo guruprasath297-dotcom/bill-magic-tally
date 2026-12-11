@@ -82,7 +82,7 @@ export async function runReport(key: ReportKey, f: Filters): Promise<ReportResul
   }
 
   if (key === "pending" || key === "failed") {
-    const { rows: invs, truncated } = await confirmedInvoices(f, key === "pending" ? ["READY", "SYNCING"] : ["FAILED"]);
+    const { rows: invs, truncated } = await confirmedInvoices(f, key === "pending" ? ["READY", "SYNCING", "WAITING_FOR_MASTER_RESOLUTION"] : ["FAILED"]);
     const ids = invs.map((i) => i.id);
     const q = ids.length ? await supabase.from("tally_sync_queue").select("purchase_id, attempts, last_error, updated_at").in("purchase_id", ids.slice(0, 1000)) : { data: [] };
     const byId = new Map((q.data ?? []).map((x) => [x.purchase_id, x]));

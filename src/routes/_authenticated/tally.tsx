@@ -78,6 +78,7 @@ function TallyPage() {
   const s = data?.settings;
   const queue = data?.queue ?? [];
   const pending = queue.filter((x) => x.status === "READY" || x.status === "SYNCING").length;
+  const needsMaster = queue.filter((x) => x.status === "WAITING_FOR_MASTER_RESOLUTION").length;
   const failed = queue.filter((x) => x.status === "FAILED").length;
   const online = !!s?.bridge_last_seen_at && Date.now() - new Date(s.bridge_last_seen_at).getTime() < 120000;
 
@@ -120,6 +121,7 @@ function TallyPage() {
         {stat("Company name", s?.tally_company_name ?? "Unknown")}
         {stat("Last sync", fmt(s?.last_sync_at))}
         {stat("Pending sync", pending)}
+        {stat("Needs master resolution", needsMaster)}
         {stat("Failed sync", failed)}
       </div>
 
@@ -174,7 +176,7 @@ function TallyPage() {
                   <Link key={x.id} to="/purchases/$purchaseId" params={{ purchaseId: x.purchase_id }} className="flex items-center justify-between gap-3 py-3 hover:bg-muted/40">
                     <div className="min-w-0">
                       <div className="truncate font-medium">{p?.invoice_number ?? "Purchase"} · {p?.suppliers?.name ?? "—"}</div>
-                      <div className="text-xs text-muted-foreground">Attempts {x.attempts}{x.last_error ? ` · ${x.last_error}` : ""}</div>
+                    <div className="text-xs text-muted-foreground">Attempts {x.attempts}{x.last_error ? ` · ${x.last_error}` : ""}{x.status === "WAITING_FOR_MASTER_RESOLUTION" ? " · Open to resolve" : ""}</div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {x.status === "FAILED" && canWrite && <Button size="sm" variant="outline" onClick={(e) => { e.preventDefault(); e.stopPropagation(); void doRetry(x.purchase_id); }}>Retry</Button>}

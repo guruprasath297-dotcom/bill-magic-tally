@@ -1,0 +1,41 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797001043587,
+      "tag": "0000_add_waiting_for_tally_master_resolution",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797001269057,
+      "tag": "0001_submit_approved_tally_master_resolution",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797001600957,
+      "tag": "0002_allow_cancel_waiting_tally_resolution",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797001658056,
+      "tag": "0003_harden_approved_master_resolution",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797002080405,
+      "tag": "0004_add_company_tally_ledger_mappings",
+      "breakpoints": true
+    }
+  ]
+}

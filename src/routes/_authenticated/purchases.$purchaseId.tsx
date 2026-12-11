@@ -17,6 +17,7 @@ import { VerifyEditor, type EditorInit, type Row, type TaxType, type Totals } fr
 import { processPurchaseInvoice } from "@/lib/invoice-processing.functions";
 import { formatINR, useMembership } from "@/lib/company";
 import { APP_NAME } from "@/lib/app-config";
+import { MasterResolutionPanel, type MasterResolution } from "@/components/tally/master-resolution";
 
 export const Route = createFileRoute("/_authenticated/purchases/$purchaseId")({
   head: () => ({
@@ -40,6 +41,33 @@ const ACTION_LABEL: Record<string, string> = {
 type F = { value: string | number | null; confidence: number };
 type Ex = { ai?: Record<string, F> & { tax_type?: TaxType; totals?: Record<string, F> }; supplier_match?: { supplier_id: string | null; name: string | null; method: string }; supplier_gstin?: string | null } | null;
 
+function readMasterResolution(value: unknown): MasterResolution | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = (value as Record<string, unknown>)["master_resolution"];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+  if ((entry["master_type"] !== "STOCK_ITEM" && entry["master_type"] !== "LEDGER") ||
+      (entry["status"] !== "NOT_FOUND" && entry["status"] !== "CREATE_FAILED") ||
+      typeof entry["requested_name"] !== "string" || typeof entry["message"] !== "string") return null;
+  return {
+    master_type: entry["master_type"], status: entry["status"],
+    requested_name: entry["requested_name"], message: entry["message"],
+    source_id: typeof entry["source_id"] === "string" ? entry["source_id"] : null,
+    source_kind: entry["source_kind"] === "STOCK_ITEM" || entry["source_kind"] === "SUPPLIER" || entry["source_kind"] === "DEFAULT_LEDGER" ? entry["source_kind"] : "UNKNOWN",
+    suggestions: Array.isArray(entry["suggestions"]) ? entry["suggestions"].flatMap((raw): MasterResolution["suggestions"] => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+      const suggestion = raw as Record<string, unknown>;
+      if (typeof suggestion["name"] !== "string") return [];
+      return [{
+        name: suggestion["name"],
+        ...(typeof suggestion["unit"] === "string" ? { unit: suggestion["unit"] } : {}),
+        ...(typeof suggestion["parent_group"] === "string" ? { parent_group: suggestion["parent_group"] } : {}),
+        ...(typeof suggestion["gstin"] === "string" ? { gstin: suggestion["gstin"] } : {}),
+      }];
+    }) : [],
+  };
+}
+
 function PurchaseDetail() {
   const { purchaseId } = Route.useParams();
   const qc = useQueryClient();
@@ -51,19 +79,22 @@ function PurchaseDetail() {
   const q = useQuery({
     queryKey: ["purchase", purchaseId],
     queryFn: async () => {
-      const [inv, items, files, moves, audit, log] = await Promise.all([
-        supabase.from("purchase_invoices").select("*, suppliers(name, gstin)").eq("id", purchaseId).single(),
-        supabase.from("purchase_items").select("*, products(name)").eq("purchase_id", purchaseId).order("line_number"),
+      const [inv, items, files, moves, audit, log, tallyQueue] = await Promise.all([
+        supabase.from("purchase_invoices").select("*, suppliers(name, gstin, address, state, phone)").eq("id", purchaseId).single(),
+        supabase.from("purchase_items").select("*, products(name, unit, hsn, gst_percent)").eq("purchase_id", purchaseId).order("line_number"),
         supabase.from("purchase_invoice_files").select("storage_path, mime_type, file_name, page_number").eq("purchase_id", purchaseId).order("page_number"),
         supabase.from("stock_movements").select("id, movement_type, quantity, balance_before, balance_after, created_at, products(name)").eq("purchase_id", purchaseId).order("created_at"),
         supabase.from("audit_logs").select("id, action, metadata, created_at, user_id").eq("entity_id", purchaseId).order("created_at", { ascending: false }),
         supabase.from("ai_processing_logs").select("error").eq("purchase_id", purchaseId).order("created_at", { ascending: false }).limit(1),
+        supabase.from("tally_sync_queue").select("status, tally_response").eq("purchase_id", purchaseId).maybeSingle(),
       ]);
       if (inv.error) throw inv.error;
+      if (tallyQueue.error) throw tallyQueue.error;
       const paths = (files.data ?? []).map((f) => f.storage_path);
       const signed = paths.length ? (await supabase.storage.from("purchase-invoices").createSignedUrls(paths, 3600)).data ?? [] : [];
       return {
         inv: inv.data, items: items.data ?? [], moves: moves.data ?? [], audit: audit.data ?? [], lastError: log.data?.[0]?.error ?? null,
+        tallyQueue: tallyQueue.data,
         files: (files.data ?? []).map((f, i) => ({ ...f, url: signed[i]?.signedUrl ?? null })),
       };
     },
@@ -88,10 +119,16 @@ function PurchaseDetail() {
 
   if (q.isLoading || !q.data) return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (q.error) return <Alert variant="destructive"><AlertTitle>Couldn't load this purchase</AlertTitle></Alert>;
-  const { inv, items, files, moves, audit, lastError } = q.data;
+  const { inv, items, files, moves, audit, lastError, tallyQueue } = q.data;
   const ex = inv.extraction as unknown as Ex;
   const editable = canWrite && EDITABLE.includes(inv.status);
   const supplier = inv.suppliers as { name: string; gstin: string | null } | null;
+  const masterResolution = readMasterResolution(tallyQueue?.tally_response);
+  const sourceItem = masterResolution?.master_type === "STOCK_ITEM"
+    ? items.find((item) => item.product_id === masterResolution.source_id) ?? null
+    : null;
+  const sourceProduct = sourceItem?.products as { unit: string | null; hsn: string | null; gst_percent: number } | null;
+  const supplierDetails = inv.suppliers as { name: string; gstin: string | null; address: string | null; state: string | null; phone: string | null } | null;
 
   const init: EditorInit | null = m?.company ? {
     companyId: m.company.id, purchaseId,
@@ -140,6 +177,20 @@ function PurchaseDetail() {
       />
 
       {running && <ProcessingPanel stage={1} aiRunning />}
+      {tallyQueue?.status === "WAITING_FOR_MASTER_RESOLUTION" && masterResolution && (
+        <MasterResolutionPanel
+          purchaseId={purchaseId}
+          resolution={masterResolution}
+          canResolve={canWrite}
+          stockSource={sourceItem ? {
+            unit: sourceItem.unit ?? sourceProduct?.unit,
+            hsn: sourceItem.hsn ?? sourceProduct?.hsn,
+            gst_percent: sourceProduct?.gst_percent == null ? null : Number(sourceProduct.gst_percent),
+          } : null}
+          supplierSource={supplierDetails}
+          onResolved={() => { refresh(); void qc.invalidateQueries({ queryKey: ["tally"] }); }}
+        />
+      )}
       {inv.status === "AI_PROCESSING_FAILED" && !running && (
         <Alert variant="destructive"><AlertTriangle className="h-4 w-4" /><AlertTitle>AI couldn't read this bill</AlertTitle><AlertDescription>{lastError ?? "Unknown error."} You can try again or enter the details below manually.</AlertDescription></Alert>
       )}

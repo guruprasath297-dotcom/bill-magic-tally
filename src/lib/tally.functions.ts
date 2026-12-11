@@ -77,6 +77,41 @@ export const retryTallySync = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+const TallyMasterResolutionInput = z.object({
+  action: z.enum(["MAP_EXISTING", "CREATE_NEW"]),
+  master_type: z.enum(["STOCK_ITEM", "LEDGER"]),
+  master_name: z.string().trim().min(1).max(200),
+  parent_group: z.string().trim().max(200).optional(),
+  unit: z.string().trim().max(60).optional(),
+  hsn_code: z.string().trim().max(32).optional(),
+  gst_rate: z.number().min(0).max(100).optional(),
+  taxability: z.enum(["Taxable", "Exempt", "Nil Rated", "Non-GST"]).optional(),
+  applicable_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  gstin: z.string().trim().max(15).optional(),
+  address: z.string().trim().max(250).optional(),
+  state: z.string().trim().max(100).optional(),
+  phone: z.string().trim().max(40).optional(),
+}).superRefine((value, ctx) => {
+  if (value.action !== "CREATE_NEW") return;
+  if (!value.parent_group) ctx.addIssue({ code: "custom", path: ["parent_group"], message: "Enter the Tally group." });
+  if (value.master_type === "STOCK_ITEM" && !value.unit) ctx.addIssue({ code: "custom", path: ["unit"], message: "Enter an existing Tally unit." });
+  if (value.master_type === "STOCK_ITEM" && value.gst_rate != null && !value.taxability) ctx.addIssue({ code: "custom", path: ["taxability"], message: "Choose the Stock Item's taxability." });
+  if (value.master_type === "STOCK_ITEM" && value.gst_rate != null && value.taxability !== "Taxable" && value.gst_rate !== 0) ctx.addIssue({ code: "custom", path: ["gst_rate"], message: "Only Taxable items can have a non-zero GST rate." });
+});
+
+/** Applies an authorized mapping or explicit master-creation request and requeues the same purchase. */
+export const resolveTallySyncMaster = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({ purchaseId: z.string().uuid(), resolution: TallyMasterResolutionInput }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { data: ok, error } = await context.supabase.rpc("resolve_tally_sync_master", {
+      _purchase: data.purchaseId,
+      _resolution: data.resolution,
+    });
+    if (error || !ok) throw new Error(error?.message ?? "Could not save the Tally master resolution.");
+    return { ok: true };
+  });
+
 /** Builds the Tally voucher for a purchase (no sending). */
 export const previewTallyVoucher = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -84,8 +119,12 @@ export const previewTallyVoucher = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const sb = context.supabase;
     const companyId = await companyOf(sb, context.userId);
-    const { data: settings } = await sb.from("tally_settings").select("connection_mode, tally_company_name").maybeSingle();
+    const [{ data: settings }, { data: ledgerRows }] = await Promise.all([
+      sb.from("tally_settings").select("connection_mode, tally_company_name").maybeSingle(),
+      sb.from("tally_default_ledger_mappings").select("default_ledger_name, tally_ledger_name").eq("company_id", companyId).limit(10),
+    ]);
     const mode = (settings?.connection_mode ?? "JSON") as TallyMode;
-    const res = preparePurchasePayload(await loadPurchaseInput(sb, companyId, data.purchaseId), mode, settings?.tally_company_name ?? null);
+    const ledgerMappings = Object.fromEntries((ledgerRows ?? []).map((row) => [row.default_ledger_name, row.tally_ledger_name]));
+    const res = preparePurchasePayload(await loadPurchaseInput(sb, companyId, data.purchaseId), mode, settings?.tally_company_name ?? null, ledgerMappings);
     return { mode, idempotencyKey: idempotencyKey(companyId, data.purchaseId), ...(res.ok ? { ok: true as const, payload: res.payload } : { ok: false as const, errors: res.errors }) };
   });

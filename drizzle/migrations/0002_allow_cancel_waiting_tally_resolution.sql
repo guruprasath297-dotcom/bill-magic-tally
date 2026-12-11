@@ -1,0 +1,2 @@
+DROP POLICY IF EXISTS "Writers remove unsynced queue" ON public.tally_sync_queue;
+CREATE POLICY "Writers remove unsynced queue" ON public.tally_sync_queue FOR DELETE TO authenticated USING (public.can_write(company_id) AND status IN ('READY','FAILED','WAITING_FOR_MASTER_RESOLUTION'));

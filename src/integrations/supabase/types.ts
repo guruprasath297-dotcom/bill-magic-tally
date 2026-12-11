@@ -29,6 +29,7 @@ export type Database = {
           purchase_id: string
           status: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           company_id: string
@@ -82,9 +83,10 @@ export type Database = {
           entity_id: string | null
           entity_type: string | null
           id: string
-          metadata: Json
+          metadata: NonNullable<Json>
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           action: string
           company_id: string
@@ -92,7 +94,7 @@ export type Database = {
           entity_id?: string | null
           entity_type?: string | null
           id?: string
-          metadata?: Json
+          metadata?: NonNullable<Json>
           user_id?: string | null
         }
         Update: {
@@ -102,7 +104,7 @@ export type Database = {
           entity_id?: string | null
           entity_type?: string | null
           id?: string
-          metadata?: Json
+          metadata?: NonNullable<Json>
           user_id?: string | null
         }
         Relationships: [
@@ -128,6 +130,7 @@ export type Database = {
           state_code: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           business_name?: string | null
@@ -163,6 +166,7 @@ export type Database = {
           product_id: string
           supplier_id: string | null
         }
+        ComputedFields: never
         Insert: {
           alias_name: string
           company_id: string
@@ -224,6 +228,7 @@ export type Database = {
           unit: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           barcode?: string | null
@@ -283,6 +288,7 @@ export type Database = {
           id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           company_id?: string | null
           created_at?: string
@@ -322,6 +328,7 @@ export type Database = {
           size_bytes: number
           storage_path: string
         }
+        ComputedFields: never
         Insert: {
           company_id: string
           created_at?: string
@@ -395,6 +402,7 @@ export type Database = {
           taxable_amount: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           ai_processed_at?: string | null
           cess?: number
@@ -503,6 +511,7 @@ export type Database = {
           unit: string | null
           unit_extracted: string | null
         }
+        ComputedFields: never
         Insert: {
           ai_confidence?: number | null
           cess_amount?: number
@@ -588,6 +597,7 @@ export type Database = {
           purchase_id: string | null
           quantity: number
         }
+        ComputedFields: never
         Insert: {
           balance_after?: number
           balance_before?: number
@@ -651,6 +661,7 @@ export type Database = {
           tally_ledger_name: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           address?: string | null
@@ -713,6 +724,7 @@ export type Database = {
           token_prefix: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           bridge_version?: string | null
           company_id: string
@@ -761,6 +773,39 @@ export type Database = {
           },
         ]
       }
+      tally_default_ledger_mappings: {
+        Row: {
+          company_id: string
+          created_at: string
+          default_ledger_name: string
+          tally_ledger_name: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          default_ledger_name: string
+          tally_ledger_name: string
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          default_ledger_name?: string
+          tally_ledger_name?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_default_ledger_mappings_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tally_ledgers: {
         Row: {
           company_id: string
@@ -773,6 +818,7 @@ export type Database = {
           tally_guid: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           company_id: string
           created_at?: string
@@ -817,6 +863,7 @@ export type Database = {
           tally_version: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           bridge_last_seen_at?: string | null
           company_id: string
@@ -863,6 +910,7 @@ export type Database = {
           tally_guid: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           base_unit?: string | null
           company_id: string
@@ -915,6 +963,7 @@ export type Database = {
           tally_response: Json | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           bridge_id?: string | null
@@ -981,6 +1030,7 @@ export type Database = {
           tally_guid: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           company_id: string
           created_at?: string
@@ -1021,6 +1071,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           company_id: string
           created_at?: string
@@ -1069,12 +1120,16 @@ export type Database = {
         }
         Returns: string
       }
-      current_company_id: { Args: never; Returns: string }
+      current_company_id: { Args: Record<PropertyKey, never>; Returns: string }
       has_company_role: {
         Args: {
           _company: string
           _roles: Database["public"]["Enums"]["app_role"][]
         }
+        Returns: boolean
+      }
+      resolve_tally_sync_master: {
+        Args: { _purchase: string; _resolution: Json }
         Returns: boolean
       }
     }

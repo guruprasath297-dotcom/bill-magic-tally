@@ -2,7 +2,8 @@ import { createHash, randomBytes } from "crypto";
 import { z } from "zod";
 import { preparePurchasePayload } from "./index";
 import { loadPurchaseInput } from "./load";
-import { verifyBridgeReportedResult } from "./responseParser";
+import { parseImportResponse, verifyBridgeReportedResult } from "./responseParser";
+import { DEFAULT_LEDGERS } from "./voucherBuilder";
 import type { TallyMode } from "./types";
 
 export const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
@@ -36,6 +37,50 @@ const HeartbeatSchema = z.object({
   tally_company: z.string().max(200).nullable().optional(),
   tally_version: z.string().max(80).nullable().optional(),
   error: z.string().max(1000).nullable().optional(),
+});
+
+const ApprovedMasterActionSchema = z.object({
+  master_type: z.enum(["STOCK_ITEM", "LEDGER"]),
+  master_name: z.string().trim().min(1).max(200),
+  parent_group: z.string().trim().min(1).max(200),
+  unit: z.string().trim().min(1).max(60).optional(),
+  hsn_code: z.string().trim().max(32).optional(),
+  gst_rate: z.number().min(0).max(100).optional(),
+  taxability: z.enum(["Taxable", "Exempt", "Nil Rated", "Non-GST"]).optional(),
+  applicable_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  gstin: z.string().trim().max(15).optional(),
+  address: z.string().trim().max(250).optional(),
+  state: z.string().trim().max(100).optional(),
+  phone: z.string().trim().max(40).optional(),
+}).superRefine((value, ctx) => {
+  if (value.master_type === "STOCK_ITEM" && !value.unit) ctx.addIssue({ code: "custom", path: ["unit"], message: "A Stock Item needs a Tally unit." });
+  if (value.master_type === "STOCK_ITEM" && value.gst_rate != null && !value.taxability) ctx.addIssue({ code: "custom", path: ["taxability"], message: "Stock Item GST rate requires taxability." });
+  if (value.master_type === "STOCK_ITEM" && value.gst_rate != null && value.taxability !== "Taxable" && value.gst_rate !== 0) ctx.addIssue({ code: "custom", path: ["gst_rate"], message: "Only Taxable items can have a non-zero GST rate." });
+});
+
+const MasterResolutionSchema = z.object({
+  master_type: z.enum(["STOCK_ITEM", "LEDGER"]),
+  status: z.enum(["NOT_FOUND", "CREATE_FAILED"]),
+  requested_name: z.string().trim().min(1).max(200),
+  message: z.string().trim().min(1).max(2000),
+  suggestions: z.array(z.object({
+    name: z.string().trim().min(1).max(200),
+    unit: z.string().trim().max(60).optional(),
+    parent_group: z.string().trim().max(200).optional(),
+    gstin: z.string().trim().max(15).optional(),
+  })).max(1000).default([]),
+});
+
+const MasterCreatedSchema = z.object({
+  master_type: z.enum(["STOCK_ITEM", "LEDGER"]),
+  name: z.string().trim().min(1).max(200),
+  master_name: z.string().trim().min(1).max(200).optional(),
+  parent: z.string().trim().max(200).optional(),
+  parent_group: z.string().trim().max(200).optional(),
+  unit: z.string().trim().max(60).optional(),
+  hsn_code: z.string().trim().max(32).optional(),
+  gst_rate: z.number().min(0).max(100).optional(),
+  gstin: z.string().trim().max(15).optional(),
 });
 
 export async function handleHeartbeat(request: Request) {
@@ -74,10 +119,14 @@ export async function handleFetchJobs(request: Request) {
   const url = new URL(request.url);
   const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 10, 1), 25);
   const sb = await admin();
-  const { data: settings } = await sb.from("tally_settings").select("connection_mode, port, tally_company_name").eq("company_id", b.company_id).maybeSingle();
+  const [{ data: settings }, { data: ledgerMappingRows }] = await Promise.all([
+    sb.from("tally_settings").select("connection_mode, port, tally_company_name").eq("company_id", b.company_id).maybeSingle(),
+    sb.from("tally_default_ledger_mappings").select("default_ledger_name, tally_ledger_name").eq("company_id", b.company_id).limit(10),
+  ]);
+  const ledgerMappings = Object.fromEntries((ledgerMappingRows ?? []).map((row) => [row.default_ledger_name, row.tally_ledger_name]));
   const mode = (settings?.connection_mode ?? "JSON") as TallyMode;
   const stale = new Date(Date.now() - STALE_LOCK_MS).toISOString();
-  const { data: rows } = await sb.from("tally_sync_queue").select("id, purchase_id, idempotency_key, attempts, status, bridge_id, locked_at")
+  const { data: rows } = await sb.from("tally_sync_queue").select("id, purchase_id, idempotency_key, attempts, status, bridge_id, locked_at, tally_response")
     .eq("company_id", b.company_id)
     .or(`status.eq.READY,and(status.eq.SYNCING,bridge_id.eq.${b.id},locked_at.lt.${stale})`)
     .order("created_at").limit(limit);
@@ -91,7 +140,7 @@ export async function handleFetchJobs(request: Request) {
     if (!claimed) continue;
     try {
       const input = await loadPurchaseInput(sb, b.company_id, r.purchase_id);
-      const prep = preparePurchasePayload(input, mode, settings?.tally_company_name ?? null);
+      const prep = preparePurchasePayload(input, mode, settings?.tally_company_name ?? null, ledgerMappings);
       if (!prep.ok) {
         await sb.from("tally_sync_queue").update({ status: "FAILED", last_error: prep.errors.join(" "), locked_at: null }).eq("id", r.id);
         continue;
@@ -99,7 +148,12 @@ export async function handleFetchJobs(request: Request) {
       await sb.from("audit_logs").insert({ company_id: b.company_id, action: "TALLY_SYNC_STARTED", entity_type: "purchase", entity_id: r.purchase_id, metadata: { bridge: b.name, attempt: r.attempts + 1 } });
       jobs.push({
         job_id: r.id, purchase_id: r.purchase_id, idempotency_key: r.idempotency_key, mode,
+        attempt_number: r.attempts + 1,
         port: settings?.port ?? 9000, payload: prep.payload, tally_company: settings?.tally_company_name ?? null,
+        ...(ApprovedMasterActionSchema.safeParse((r.tally_response as { approved_master_action?: unknown } | null)?.approved_master_action).success
+          ? { master_action: ApprovedMasterActionSchema.parse((r.tally_response as { approved_master_action?: unknown }).approved_master_action) }
+          : {}),
+        supplier_ledger_name: input.supplier.ledgerName || input.supplier.name,
         stock_items: input.items.map((item) => ({ stock_item_name: item.stockItemName || item.name, unit: item.unit })),
       });
     } catch (e) {
@@ -112,7 +166,10 @@ export async function handleFetchJobs(request: Request) {
 const ResultSchema = z.object({
   purchase_id: z.string().uuid(),
   idempotency_key: z.string().min(1).max(200),
-  result: z.enum(["SUCCESS", "FAILED"]),
+  attempt_number: z.number().int().positive().optional(),
+  result: z.enum(["SUCCESS", "FAILED", "MASTER_NOT_FOUND", "MASTER_CREATE_FAILED"]),
+  master_resolution: MasterResolutionSchema.optional(),
+  master_created: MasterCreatedSchema.optional(),
   tally_voucher_number: z.string().max(100).nullable().optional(),
   tally_response: z.unknown().optional(),
   error_message: z.string().max(2000).nullable().optional(),
@@ -126,14 +183,52 @@ export async function handleJobResult(request: Request) {
   if (!parsed.success) return json({ error: "Invalid result body.", issues: parsed.error.issues.map((i) => i.path.join(".") + ": " + i.message) }, 400);
   const d = parsed.data;
   const sb = await admin();
-  const { data: q } = await sb.from("tally_sync_queue").select("id, company_id, status, bridge_id, idempotency_key")
+  const { data: q } = await sb.from("tally_sync_queue").select("id, company_id, status, bridge_id, idempotency_key, attempts, tally_response")
     .eq("purchase_id", d.purchase_id).eq("company_id", b.company_id).maybeSingle();
   // Same 404 for "other company" and "missing" so nothing leaks across companies.
   if (!q) return json({ error: "Job not found." }, 404);
   if (q.idempotency_key !== d.idempotency_key) return json({ error: "Idempotency key does not match." }, 409);
   if (q.status === "SYNCED") return json({ ok: true, already_synced: true });
+  if (d.attempt_number != null && d.attempt_number !== q.attempts) return json({ ok: true, ignored_stale: true });
+  if (q.status === "READY") return json({ ok: true, ignored_stale: true });
+  if (q.status === "WAITING_FOR_MASTER_RESOLUTION") return json({ ok: true, result: d.result, already_waiting: true });
+  if (q.status === "FAILED" && (d.attempt_number == null || d.attempt_number === q.attempts)) return json({ ok: true, result: "FAILED", already_failed: true });
   if (q.status !== "SYNCING" || q.bridge_id !== b.id) return json({ error: "This job is not assigned to this bridge." }, 409);
 
+  if (d.result === "MASTER_NOT_FOUND" || d.result === "MASTER_CREATE_FAILED") {
+    if (!d.master_resolution) return json({ error: "The Bridge did not include structured master details." }, 400);
+    if ((d.result === "MASTER_NOT_FOUND" && d.master_resolution.status !== "NOT_FOUND") ||
+        (d.result === "MASTER_CREATE_FAILED" && d.master_resolution.status !== "CREATE_FAILED")) {
+      return json({ error: "The master result status did not match its resolution details." }, 400);
+    }
+    if (d.master_resolution.status === "NOT_FOUND" && typeof d.tally_response === "string") {
+      const parsedResponse = parseImportResponse(d.tally_response);
+      if (parsedResponse.created + parsedResponse.altered > 0) {
+        return json({ error: "Tally reported a created or altered voucher; inspect its Purchase Register before resolving masters." }, 409);
+      }
+    }
+    if (d.master_created) await cacheCreatedMaster(sb, b.company_id, d.master_created);
+    const source = await resolvePurchaseMasterSource(sb, b.company_id, d.purchase_id, d.master_resolution.master_type, d.master_resolution.requested_name);
+    const resolution = {
+      ...d.master_resolution,
+      purchase_id: d.purchase_id,
+      idempotency_key: d.idempotency_key,
+      ...source,
+    };
+    const { data: waiting, error: waitingError } = await sb.from("tally_sync_queue").update({
+      status: "WAITING_FOR_MASTER_RESOLUTION", bridge_id: null, locked_at: null,
+      last_error: d.error_message ?? d.master_resolution.message,
+      tally_response: { master_resolution: resolution, bridge_response: (d.tally_response ?? null) as never },
+    }).eq("id", q.id).eq("company_id", b.company_id).eq("status", "SYNCING").eq("bridge_id", b.id).select("id").maybeSingle();
+    if (waitingError || !waiting) return json({ error: "The purchase could not be moved to master resolution. Please retry the result." }, 500);
+    await sb.from("audit_logs").insert({
+      company_id: b.company_id, action: "TALLY_MASTER_RESOLUTION_REQUIRED", entity_type: "purchase", entity_id: d.purchase_id,
+      metadata: { master_type: resolution.master_type, requested_name: resolution.requested_name, status: resolution.status },
+    });
+    return json({ ok: true, result: d.result, error_message: resolution.message });
+  }
+
+  if (d.master_created) await cacheCreatedMaster(sb, b.company_id, d.master_created);
   const verified = verifyBridgeReportedResult(d.result, d.tally_response);
   const parsedTallyResponse = verified.parsed;
   const finalResult = verified.finalResult;
@@ -152,4 +247,55 @@ export async function handleJobResult(request: Request) {
     metadata: { bridge: b.name, voucher_number: d.tally_voucher_number ?? null, error: finalResult === "FAILED" ? failureMessage : null },
   });
   return json({ ok: true, result: finalResult, ...(finalResult === "FAILED" ? { error_message: failureMessage } : {}) });
+}
+
+function normalizedName(value: string) {
+  return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+}
+
+async function resolvePurchaseMasterSource(sb: Awaited<ReturnType<typeof admin>>, companyId: string, purchaseId: string, masterType: "STOCK_ITEM" | "LEDGER", requestedName: string) {
+  if (masterType === "LEDGER") {
+    const [{ data: invoice }, { data: mappings }] = await Promise.all([
+      sb.from("purchase_invoices").select("supplier_id, suppliers(name, tally_ledger_name)").eq("id", purchaseId).eq("company_id", companyId).maybeSingle(),
+      sb.from("tally_default_ledger_mappings").select("default_ledger_name, tally_ledger_name").eq("company_id", companyId).limit(10),
+    ]);
+    const supplier = invoice?.suppliers as { name: string | null; tally_ledger_name: string | null } | null;
+    const supplierLedger = supplier?.tally_ledger_name || supplier?.name || "";
+    if (invoice?.supplier_id && normalizedName(supplierLedger) === normalizedName(requestedName)) {
+      return { source_id: invoice.supplier_id, source_kind: "SUPPLIER" as const };
+    }
+    const defaults = Object.values(DEFAULT_LEDGERS);
+    const exactDefault = defaults.find((name) => normalizedName(name) === normalizedName(requestedName));
+    const mappedDefaults = (mappings ?? []).filter((row) => normalizedName(row.tally_ledger_name) === normalizedName(requestedName)).map((row) => row.default_ledger_name);
+    const defaultNames = [...new Set([...(exactDefault ? [exactDefault] : []), ...mappedDefaults])];
+    if (defaultNames.length === 1) return { source_id: null, source_kind: "DEFAULT_LEDGER" as const, source_default_name: defaultNames[0] };
+    return { source_id: null, source_kind: "UNKNOWN" as const };
+  }
+  const { data: items } = await sb.from("purchase_items")
+    .select("product_id, raw_product_name, products(name, tally_stock_item_name, company_id)")
+    .eq("purchase_id", purchaseId).limit(500);
+  const matchingIds = new Set((items ?? []).flatMap((item) => {
+    const product = item.products as { name: string | null; tally_stock_item_name: string | null; company_id: string } | null;
+    if (!item.product_id || product?.company_id !== companyId) return [];
+    const mappedName = product.tally_stock_item_name || product.name || item.raw_product_name || "";
+    return normalizedName(mappedName) === normalizedName(requestedName) ? [item.product_id] : [];
+  }));
+  const sourceId = matchingIds.size === 1 ? [...matchingIds][0] ?? null : null;
+  return { source_id: sourceId, source_kind: sourceId ? "STOCK_ITEM" as const : "UNKNOWN" as const };
+}
+
+async function cacheCreatedMaster(sb: Awaited<ReturnType<typeof admin>>, companyId: string, master: z.infer<typeof MasterCreatedSchema>) {
+  const name = master.master_name || master.name;
+  if (master.master_type === "STOCK_ITEM") {
+    await sb.from("tally_stock_items").upsert({
+      company_id: companyId, name, parent_group: master.parent_group || master.parent || null,
+      base_unit: master.unit ?? null, hsn_code: master.hsn_code ?? null, gst_rate: master.gst_rate ?? null,
+      synced_at: new Date().toISOString(),
+    }, { onConflict: "company_id,name" });
+  } else {
+    await sb.from("tally_ledgers").upsert({
+      company_id: companyId, name, parent_group: master.parent_group || master.parent || null,
+      gstin: master.gstin ?? null, synced_at: new Date().toISOString(),
+    }, { onConflict: "company_id,name" });
+  }
 }
