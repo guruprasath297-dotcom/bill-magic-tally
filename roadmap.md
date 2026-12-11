@@ -12,4 +12,5 @@
 - [x] Phase 10: Configure Windows x64 installer/portable builds, secure optional startup, and tray operation for the Windows Bridge
 - [x] Build portable Windows x64 Bridge 1.0.7 with explicit-approval-only master creation and verified packaging
 - [x] Replace automatic missing-master creation with user-approved Stock Item and Ledger resolution, company-scoped standard-ledger mapping, pending queue state, and preserved idempotency
+- [ ] Update Stock Item approval to four fields, verify the Tally company unit and safe default group, map HSN/description, and resume the same purchase; test Bridge recovery
 - [ ] Build/verify the setup installer on Windows and confirm a real TallyPrime purchase sync (requires the user's Windows PC and TallyPrime)
