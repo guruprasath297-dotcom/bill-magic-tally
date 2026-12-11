@@ -30,7 +30,7 @@ function normalizeTallyPort(value, fallback = 9000) {
 }
 
 const TALLY_HEALTH_TEXT = 'TallyPrime Server is Running';
-const TALLY_COMPANIES_PROBE = '<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>List of Companies</REPORTNAME><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES></REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>';
+const TALLY_COMPANIES_PROBE = '<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>List of Companies</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION ISMODIFY="No" ISFIXED="No" ISINITIALIZE="Yes" ISOPTION="No" ISINTERNAL="No" NAME="List of Companies"><TYPE>Company</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>';
 
 function safeResponsePreview(body) {
   return String(body ?? '').replace(/^\uFEFF/, '').replace(/\s+/g, ' ').trim().slice(0, 240);
@@ -205,7 +205,19 @@ async function checkTallyConnection(port, fetchImpl = globalThis.fetch) {
     return { running: healthReachable || response.status >= 200, status: 'INVALID_RESPONSE', company: null, companyCount: 0, version: null, port: boundedPort, httpStatus: response.status, error: diagnostic, message: diagnostic };
   }
 
+  const statusMatch = text.match(/<STATUS(?:\s[^>]*)?>([^<]*)<\/STATUS\s*>/i);
+  const tallyStatus = statusMatch?.[1].trim();
+  if (tallyStatus && tallyStatus !== '1') {
+    const diagnostic = `TallyPrime rejected the company-list request. Tally status: ${tallyStatus}.`;
+    return { running: true, status: 'TALLY_ERROR', company: null, companyCount: 0, version: null, port: boundedPort, httpStatus: response.status, error: diagnostic, message: diagnostic };
+  }
+
   const companies = extractCompanies(text);
+  if (tallyStatus !== '1' && companies.count === 0) {
+    const diagnostic = 'TallyPrime returned valid XML but did not confirm the company-list request or return any companies.';
+    return { running: true, status: 'INVALID_RESPONSE', company: null, companyCount: 0, version: null, port: boundedPort, httpStatus: response.status, error: diagnostic, message: diagnostic };
+  }
+
   const detail = [
     'TallyPrime connected successfully.',
     `HTTP Status: ${response.status}.`,

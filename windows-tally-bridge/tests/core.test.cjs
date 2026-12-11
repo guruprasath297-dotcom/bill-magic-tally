@@ -38,7 +38,7 @@ test('uses the configured Tally port and defaults to 9000 only when none is set'
 test('Tally GET health check returns HTTP 200 and uses the configured local port', async () => {
   const { result, requests } = await runTallyCheck([
     mockResponse(200, '<RESPONSE>TallyPrime Server is Running</RESPONSE>'),
-    mockResponse(200, '<ENVELOPE><BODY><DATA /></BODY></ENVELOPE>'),
+    mockResponse(200, '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA /></BODY></ENVELOPE>'),
   ], 9000);
   assert.equal(requests[0].url, 'http://127.0.0.1:9000');
   assert.equal(requests[0].init.method, 'GET');
@@ -49,18 +49,24 @@ test('Tally GET health check returns HTTP 200 and uses the configured local port
 test('recognizes the standard TallyPrime health response body', async () => {
   const { result } = await runTallyCheck([
     mockResponse(200, '<RESPONSE>TallyPrime Server is Running</RESPONSE>'),
-    mockResponse(200, '<ENVELOPE><BODY><DATA /></BODY></ENVELOPE>'),
+    mockResponse(200, '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA /></BODY></ENVELOPE>'),
   ]);
   assert.match(result.message, /health check successful.*TallyPrime Server is Running/i);
 });
 
-test('posts the existing XML company-list request and accepts valid Tally XML', async () => {
+test('posts a Tally Collection request for companies and accepts a confirmed Tally response', async () => {
   const { result, requests } = await runTallyCheck([
     mockResponse(404, 'Not found'),
-    mockResponse(200, '<ENVELOPE><BODY><DATA /></BODY></ENVELOPE>'),
+    mockResponse(200, '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA /></BODY></ENVELOPE>'),
   ]);
   assert.equal(requests[1].init.method, 'POST');
-  assert.match(requests[1].init.body, /<REPORTNAME>List of Companies<\/REPORTNAME>/);
+  assert.match(requests[1].init.body, /<VERSION>1<\/VERSION>/);
+  assert.match(requests[1].init.body, /<TALLYREQUEST>Export<\/TALLYREQUEST>/);
+  assert.match(requests[1].init.body, /<TYPE>Collection<\/TYPE>/);
+  assert.match(requests[1].init.body, /<ID>List of Companies<\/ID>/);
+  assert.match(requests[1].init.body, /<COLLECTION[^>]+NAME="List of Companies"/);
+  assert.match(requests[1].init.body, /<NATIVEMETHOD>Name<\/NATIVEMETHOD>/);
+  assert.doesNotMatch(requests[1].init.body, /<REPORTNAME>/);
   assert.equal(result.status, 'CONNECTED');
   assert.equal(result.running, true);
 });
@@ -68,7 +74,7 @@ test('posts the existing XML company-list request and accepts valid Tally XML', 
 test('extracts company count and company name from XML response', async () => {
   const { result } = await runTallyCheck([
     mockResponse(200, '<RESPONSE>not the health response</RESPONSE>'),
-    mockResponse(200, '<ENVELOPE><BODY><DATA><TALLYMESSAGE><COMPANY NAME="THAMARAI TRADERS"><NAME>THAMARAI TRADERS</NAME></COMPANY></TALLYMESSAGE></DATA></BODY></ENVELOPE>'),
+    mockResponse(200, '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><TALLYMESSAGE><COMPANY NAME="THAMARAI TRADERS"><NAME>THAMARAI TRADERS</NAME></COMPANY></TALLYMESSAGE></DATA></BODY></ENVELOPE>'),
   ]);
   assert.equal(result.status, 'CONNECTED');
   assert.equal(result.companyCount, 1);
@@ -79,7 +85,7 @@ test('extracts company count and company name from XML response', async () => {
 test('reports Tally LINEERROR text instead of a generic connection failure', async () => {
   const { result } = await runTallyCheck([
     mockResponse(200, '<RESPONSE>TallyPrime Server is Running</RESPONSE>'),
-    mockResponse(200, '<ENVELOPE><BODY><LINEERROR>Company is not selected</LINEERROR></BODY></ENVELOPE>'),
+    mockResponse(200, '<ENVELOPE><HEADER><STATUS>0</STATUS></HEADER><BODY><LINEERROR>Company is not selected</LINEERROR></BODY></ENVELOPE>'),
   ]);
   assert.equal(result.status, 'TALLY_ERROR');
   assert.equal(result.running, true);
@@ -147,6 +153,25 @@ test('reports unexpected XML roots instead of treating arbitrary XML as Tally', 
   const { result } = await runTallyCheck([mockResponse(404, 'Not found'), mockResponse(200, '<OTHER><BODY /></OTHER>')]);
   assert.equal(result.status, 'INVALID_RESPONSE');
   assert.match(result.error, /unexpected XML response/i);
+});
+
+test('does not treat an unconfirmed empty XML envelope as a successful connection', async () => {
+  const { result } = await runTallyCheck([
+    mockResponse(404, 'Not found'),
+    mockResponse(200, '<ENVELOPE><BODY><DATA /></BODY></ENVELOPE>'),
+  ]);
+  assert.equal(result.status, 'INVALID_RESPONSE');
+  assert.match(result.error, /did not confirm the company-list request/i);
+});
+
+test('rejects a Tally XML response with status zero even when HTTP returns 200', async () => {
+  const { result } = await runTallyCheck([
+    mockResponse(404, 'Not found'),
+    mockResponse(200, '<ENVELOPE><HEADER><STATUS>0</STATUS></HEADER><BODY><DATA /></BODY></ENVELOPE>'),
+  ]);
+  assert.equal(result.status, 'TALLY_ERROR');
+  assert.equal(result.httpStatus, 200);
+  assert.match(result.error, /Tally status: 0/);
 });
 
 test('accepts XML only when Tally reports a created or altered voucher', () => {
