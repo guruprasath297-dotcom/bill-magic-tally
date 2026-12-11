@@ -9,4 +9,5 @@
 - [x] Phase 7: bridge registration/revoke, heartbeat, job fetch, result reporting, retry (cloud side)
 - [x] Phase 8: reports + exports, audit log page, security locks, pagination/search, photo shrinking, offline banner, mobile flow test
 - [x] Phase 9: Windows Bridge Tally health/XML diagnostics, status details, version 1.0.1, and automated coverage
-- [ ] Next: Package the Windows Bridge and validate a real Tally sync on the user's PC
+- [x] Phase 10: Configure Windows x64 installer/portable builds, secure optional startup, and tray operation for the Windows Bridge
+- [ ] Build and verify Windows EXEs on Windows, then validate a real Tally sync on the user's PC

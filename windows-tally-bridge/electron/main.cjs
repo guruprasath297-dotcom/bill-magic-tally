@@ -1,9 +1,9 @@
-const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, makeResult, newRequestId } = require('./core.cjs');
+const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, makeResult, newRequestId } = require('./core.cjs');
 
-const BRIDGE_VERSION = '1.0.1';
+const BRIDGE_VERSION = '1.0.2';
 const HEARTBEAT_MS = 45_000;
 const POLL_MS = 7_000;
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -12,6 +12,8 @@ let running = false;
 let abortController;
 let lastHeartbeatAt = 0;
 let savedConfig = null;
+let tray = null;
+let isQuitting = false;
 
 const configPath = () => path.join(app.getPath('userData'), 'settings.json');
 const statePath = () => path.join(app.getPath('userData'), 'pending-sync.json');
@@ -31,9 +33,9 @@ async function readConfig() {
   try {
     const raw = JSON.parse(await fs.readFile(configPath(), 'utf8'));
     const token = safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(raw.token, 'base64')) : '';
-    savedConfig = { serverUrl: normalizeServerUrl(raw.serverUrl), token };
+    savedConfig = { serverUrl: normalizeServerUrl(raw.serverUrl), token, startWithWindows: normalizeAutoStartPreference(raw.startWithWindows) };
   } catch {
-    savedConfig = { serverUrl: '', token: '' };
+    savedConfig = { serverUrl: '', token: '', startWithWindows: false };
   }
   return savedConfig;
 }
@@ -169,34 +171,55 @@ async function runLoop() {
     try { await new Promise((resolve) => setTimeout(resolve, POLL_MS)); } catch { break; }
   }
   running = false;
+  refreshTrayMenu();
   sendEvent('stopped', 'Bridge stopped.');
 }
 
-function createWindow() {
+function showWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow(true);
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function refreshTrayMenu() {
+  if (!tray) return;
+  tray.setToolTip(running ? 'PurchaseFlow Tally Bridge is running' : 'PurchaseFlow Tally Bridge is stopped');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open PurchaseFlow Tally Bridge', click: showWindow },
+    { type: 'separator' },
+    { label: running ? 'Bridge running' : 'Bridge stopped', enabled: false },
+    { label: 'Start bridge', enabled: !running, click: () => { void startBridge().catch((error) => sendEvent('error', error.message)); } },
+    { label: 'Stop bridge', enabled: running, click: () => { void stopBridge(); } },
+    { type: 'separator' },
+    { label: 'Exit', click: () => { isQuitting = true; void stopBridge(); app.quit(); } },
+  ]));
+}
+
+function createTray() {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="7" fill="#3b82f6"/><path d="M10 8h8.5a6.5 6.5 0 0 1 0 13H14v4h-4V8zm4 4v5h4.5a2.5 2.5 0 0 0 0-5H14z" fill="#fff"/></svg>';
+  const icon = nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
+  tray = new Tray(icon);
+  tray.on('double-click', showWindow);
+  refreshTrayMenu();
+}
+
+function createWindow(show = true) {
   mainWindow = new BrowserWindow({
-    width: 860, height: 820, minWidth: 700, minHeight: 650, backgroundColor: '#111827', title: 'PurchaseFlow Tally Bridge',
+    width: 860, height: 860, minWidth: 700, minHeight: 700, backgroundColor: '#111827', title: 'PurchaseFlow Tally Bridge', show,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   mainWindow.loadFile(path.join(__dirname, '..', 'ui.html'));
+  mainWindow.on('close', (event) => {
+    if (running && !isQuitting) {
+      event.preventDefault();
+      mainWindow.hide();
+      sendEvent('info', 'Bridge is still running in the system tray.');
+    }
+  });
+  mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-ipcMain.handle('config:get', async () => {
-  const config = await readConfig();
-  return { serverUrl: config.serverUrl, hasToken: Boolean(config.token), running };
-});
-ipcMain.handle('config:save', async (_event, incoming) => {
-  const serverUrl = normalizeServerUrl(incoming?.serverUrl);
-  const previous = await readConfig();
-  const token = String(incoming?.token || '').trim() || previous.token;
-  validateToken(token);
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows secure storage is unavailable; the token was not saved.');
-  const encrypted = safeStorage.encryptString(token).toString('base64');
-  await atomicJsonWrite(configPath(), { serverUrl, token: encrypted });
-  savedConfig = { serverUrl, token };
-  sendEvent('info', 'Settings saved securely on this PC.');
-  return { serverUrl, hasToken: true, running };
-});
-ipcMain.handle('bridge:start', async () => {
+async function startBridge() {
   const config = await readConfig();
   if (!config.serverUrl || !config.token) throw new Error('Save your PurchaseFlow address and bridge token first.');
   if (running) return { running: true };
@@ -204,22 +227,62 @@ ipcMain.handle('bridge:start', async () => {
   abortController = new AbortController();
   void runLoop();
   sendEvent('started', 'Bridge started. Checking PurchaseFlow and TallyPrime…');
+  refreshTrayMenu();
   return { running: true };
-});
-ipcMain.handle('bridge:stop', async () => {
+}
+
+async function stopBridge() {
   running = false;
   if (abortController) abortController.abort();
   lastHeartbeatAt = 0;
+  refreshTrayMenu();
   return { running: false };
+}
+
+ipcMain.handle('config:get', async () => {
+  const config = await readConfig();
+  return { serverUrl: config.serverUrl, hasToken: Boolean(config.token), startWithWindows: config.startWithWindows, running };
 });
+ipcMain.handle('config:save', async (_event, incoming) => {
+  const serverUrl = normalizeServerUrl(incoming?.serverUrl);
+  const previous = await readConfig();
+  const token = String(incoming?.token || '').trim() || previous.token;
+  const startWithWindows = normalizeAutoStartPreference(incoming?.startWithWindows);
+  validateToken(token);
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows secure storage is unavailable; the token was not saved.');
+  const encrypted = safeStorage.encryptString(token).toString('base64');
+  await atomicJsonWrite(configPath(), { serverUrl, token: encrypted, startWithWindows });
+  if (process.platform === 'win32') {
+    app.setLoginItemSettings({ openAtLogin: startWithWindows, path: process.execPath, args: ['--start-bridge'] });
+  }
+  savedConfig = { serverUrl, token, startWithWindows };
+  sendEvent('info', 'Settings saved securely on this PC.');
+  return { serverUrl, hasToken: true, startWithWindows, running };
+});
+ipcMain.handle('bridge:start', startBridge);
+ipcMain.handle('bridge:stop', stopBridge);
 ipcMain.handle('bridge:status', async () => ({ running }));
 
-app.whenReady().then(() => {
-  createWindow();
+app.whenReady().then(async () => {
+  createTray();
+  const startInTray = process.argv.includes('--start-bridge');
+  createWindow(!startInTray);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  if (startInTray) {
+    try {
+      await startBridge();
+    } catch (error) {
+      sendEvent('error', error instanceof Error ? error.message : 'The bridge could not start automatically.');
+      showWindow();
+    }
+  }
 });
 app.on('window-all-closed', () => {
+  if (running || isQuitting) return;
+  if (process.platform !== 'darwin') app.quit();
+});
+app.on('before-quit', () => {
+  isQuitting = true;
   running = false;
   if (abortController) abortController.abort();
-  if (process.platform !== 'darwin') app.quit();
 });

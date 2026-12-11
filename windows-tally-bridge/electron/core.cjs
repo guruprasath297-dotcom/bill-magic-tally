@@ -1,5 +1,9 @@
 const crypto = require('node:crypto');
 
+function normalizeAutoStartPreference(value) {
+  return value === true;
+}
+
 function normalizeServerUrl(value) {
   let url;
   try {
@@ -275,4 +279,4 @@ function newRequestId() {
   return crypto.randomUUID();
 }
 
-module.exports = { normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, makeResult, newRequestId };
+module.exports = { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, makeResult, newRequestId };

@@ -21,6 +21,7 @@
         <input id="server-url" name="serverUrl" type="url" inputmode="url" placeholder="https://your-purchaseflow-app.lovable.app" required spellcheck="false">
         <label for="bridge-token">One-time bridge token</label>
         <input id="bridge-token" name="token" type="password" placeholder="Paste the token from Register Bridge" spellcheck="false">
+        <label class="startup-setting" for="start-with-windows"><input id="start-with-windows" name="startWithWindows" type="checkbox"><span><strong>Start bridge when Windows starts</strong><small>Off by default. The bridge can stay in the system tray while running.</small></span></label>
         <div class="form-footer"><span class="muted" id="token-hint">Token will be saved on this PC only.</span><button class="button button-secondary" id="save-button" type="submit">Save settings</button></div>
       </form>
     </section>
@@ -35,7 +36,7 @@
       <div class="activity-list" id="activity-list" role="log" aria-live="polite" aria-relevant="additions text"><div class="activity-empty">Activity will appear here when the bridge starts.</div></div>
     </section>
 
-    <footer><span>PurchaseFlow Tally Bridge · Version 1.0.1</span><span>Your token never appears in activity logs.</span></footer>
+  <footer><span>PurchaseFlow Tally Bridge · Version 1.0.2</span><span>Your token never appears in activity logs.</span></footer>
   </main>
   <script src="ui.js"></script>
 </body>

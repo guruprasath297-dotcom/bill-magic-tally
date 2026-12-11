@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, makeResult } = require('../electron/core.cjs');
+const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, makeResult } = require('../electron/core.cjs');
 
 const mockResponse = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => body });
 const runTallyCheck = (responses, port = 9000) => {
@@ -13,6 +13,12 @@ const runTallyCheck = (responses, port = 9000) => {
   };
   return checkTallyConnection(port, fetchMock).then((result) => ({ result, requests }));
 };
+
+test('Windows startup remains disabled unless explicitly enabled', () => {
+  assert.equal(normalizeAutoStartPreference(undefined), false);
+  assert.equal(normalizeAutoStartPreference('true'), false);
+  assert.equal(normalizeAutoStartPreference(true), true);
+});
 
 test('normalizes a secure PurchaseFlow address', () => {
   assert.equal(normalizeServerUrl('https://example.lovable.app/'), 'https://example.lovable.app');

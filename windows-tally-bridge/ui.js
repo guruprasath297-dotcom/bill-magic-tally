@@ -1,6 +1,7 @@
 const form = document.querySelector('#settings-form');
 const serverInput = document.querySelector('#server-url');
 const tokenInput = document.querySelector('#bridge-token');
+const startWithWindowsInput = document.querySelector('#start-with-windows');
 const tokenHint = document.querySelector('#token-hint');
 const saveButton = document.querySelector('#save-button');
 const startButton = document.querySelector('#start-button');
@@ -15,6 +16,7 @@ function setRunning(isRunning) {
   startButton.disabled = isRunning;
   stopButton.disabled = !isRunning;
   saveButton.disabled = isRunning;
+  startWithWindowsInput.disabled = isRunning;
   statusPill.dataset.state = isRunning ? 'running' : '';
   statusText.textContent = isRunning ? 'Running' : 'Stopped';
 }
@@ -67,8 +69,9 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   saveButton.disabled = true;
   try {
-    const saved = await window.bridge.saveConfig({ serverUrl: serverInput.value.trim(), token: tokenInput.value.trim() });
+    const saved = await window.bridge.saveConfig({ serverUrl: serverInput.value.trim(), token: tokenInput.value.trim(), startWithWindows: startWithWindowsInput.checked });
     serverInput.value = saved.serverUrl;
+    startWithWindowsInput.checked = saved.startWithWindows === true;
     tokenInput.value = '';
     tokenHint.textContent = 'Token saved securely on this PC. Leave blank to keep the saved token.';
     addEvent({ kind: 'info', message: 'Settings saved securely on this PC.', at: new Date().toISOString() });
@@ -88,6 +91,7 @@ document.querySelector('#clear-log').addEventListener('click', () => { events = 
 
 window.bridge.getConfig().then((config) => {
   serverInput.value = config.serverUrl;
+  startWithWindowsInput.checked = config.startWithWindows === true;
   tokenHint.textContent = config.hasToken ? 'A token is already saved securely. Enter a new token only to replace it.' : 'Token will be saved on this PC only.';
   setRunning(config.running);
 });
