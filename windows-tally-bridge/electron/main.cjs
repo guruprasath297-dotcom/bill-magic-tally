@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, processPurchaseWithStockRecovery, makeResult, newRequestId } = require('./core.cjs');
 
-const BRIDGE_VERSION = '1.0.7';
+const BRIDGE_VERSION = '1.0.8';
 const HEARTBEAT_MS = 45_000;
 const POLL_MS = 7_000;
 const REQUEST_TIMEOUT_MS = 20_000;

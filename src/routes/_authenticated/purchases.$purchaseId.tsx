@@ -183,8 +183,8 @@ function PurchaseDetail() {
           resolution={masterResolution}
           canResolve={canWrite}
           stockSource={sourceItem ? {
-            unit: sourceItem.unit ?? sourceProduct?.unit,
-            hsn: sourceItem.hsn ?? sourceProduct?.hsn,
+            unit: sourceProduct?.unit ?? sourceItem.unit,
+            hsn: sourceItem.hsn ?? sourceProduct?.hsn ?? null,
             gst_percent: sourceProduct?.gst_percent == null ? null : Number(sourceProduct.gst_percent),
           } : null}
           supplierSource={supplierDetails}

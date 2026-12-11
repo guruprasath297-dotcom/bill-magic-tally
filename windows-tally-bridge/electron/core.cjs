@@ -31,6 +31,7 @@ function normalizeTallyPort(value, fallback = 9000) {
 
 const TALLY_HEALTH_TEXT = 'TallyPrime Server is Running';
 const TALLY_COMPANIES_PROBE = '<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>List of Companies</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION ISMODIFY="No" ISFIXED="No" ISINITIALIZE="Yes" ISOPTION="No" ISINTERNAL="No" NAME="List of Companies"><TYPE>Company</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>';
+const DEFAULT_STOCK_GROUP = 'Primary';
 
 function safeResponsePreview(body) {
   return String(body ?? '').replace(/^\uFEFF/, '').replace(/\s+/g, ' ').trim().slice(0, 240);
@@ -206,7 +207,21 @@ function buildStockItemNamesRequest(tallyCompany) {
   const company = typeof tallyCompany === 'string' && tallyCompany.trim()
     ? `<SVCURRENTCOMPANY>${xmlEscape(tallyCompany)}</SVCURRENTCOMPANY>`
     : '';
-  return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>PurchaseFlow Stock Item Names</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>${company}</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION ISMODIFY="No" ISFIXED="No" ISINITIALIZE="Yes" ISOPTION="No" ISINTERNAL="No" NAME="PurchaseFlow Stock Item Names"><TYPE>Stock Item</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD><NATIVEMETHOD>BaseUnits</NATIVEMETHOD><NATIVEMETHOD>Parent</NATIVEMETHOD><NATIVEMETHOD>HSNCode</NATIVEMETHOD></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
+  return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>PurchaseFlow Stock Item Names</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>${company}</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION ISMODIFY="No" ISFIXED="No" ISINITIALIZE="Yes" ISOPTION="No" ISINTERNAL="No" NAME="PurchaseFlow Stock Item Names"><TYPE>Stock Item</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD><NATIVEMETHOD>BaseUnits</NATIVEMETHOD><NATIVEMETHOD>Parent</NATIVEMETHOD><NATIVEMETHOD>HSNCode</NATIVEMETHOD><NATIVEMETHOD>Description</NATIVEMETHOD></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
+}
+
+function buildUnitNamesRequest(tallyCompany) {
+  const company = typeof tallyCompany === 'string' && tallyCompany.trim()
+    ? `<SVCURRENTCOMPANY>${xmlEscape(tallyCompany)}</SVCURRENTCOMPANY>`
+    : '';
+  return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>PurchaseFlow Unit Names</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>${company}</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION ISMODIFY="No" ISFIXED="No" ISINITIALIZE="Yes" ISOPTION="No" ISINTERNAL="No" NAME="PurchaseFlow Unit Names"><TYPE>Unit</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
+}
+
+function buildStockGroupNamesRequest(tallyCompany) {
+  const company = typeof tallyCompany === 'string' && tallyCompany.trim()
+    ? `<SVCURRENTCOMPANY>${xmlEscape(tallyCompany)}</SVCURRENTCOMPANY>`
+    : '';
+  return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>PurchaseFlow Stock Group Names</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>${company}</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION ISMODIFY="No" ISFIXED="No" ISINITIALIZE="Yes" ISOPTION="No" ISINTERNAL="No" NAME="PurchaseFlow Stock Group Names"><TYPE>Stock Group</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
 }
 
 function buildLedgerNamesRequest(tallyCompany) {
@@ -230,12 +245,14 @@ function buildStockItemImportRequest(item, tallyCompany) {
   if (!name) throw new Error('The approved Stock Item name is missing.');
   if (!unit) throw new Error(`Cannot create Stock Item "${name}": confirm its Tally unit first.`);
   if (!parent) throw new Error(`Cannot create Stock Item "${name}": confirm its Tally Stock Group first.`);
+  if (normalizeStockIdentity(parent) !== normalizeStockIdentity(DEFAULT_STOCK_GROUP)) throw new Error(`Stock Items must use the verified default Stock Group "${DEFAULT_STOCK_GROUP}".`);
   const escapedName = xmlEscape(name);
   const gstRate = item.gst_rate == null ? null : Number(item.gst_rate);
   if (gstRate != null && (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 100)) throw new Error('The approved GST rate must be between 0 and 100.');
   const date = String(item.applicable_from ?? '').replace(/-/g, '');
   if (date && !/^\d{8}$/.test(date)) throw new Error('The GST applicable date must be a valid YYYYMMDD date.');
   const hsn = String(item.hsn_code ?? '').trim();
+  const description = String(item.description ?? '').trim();
   const taxability = String(item.taxability ?? 'Taxable');
   if (gstRate != null && !['Taxable', 'Exempt', 'Nil Rated', 'Non-GST'].includes(taxability)) throw new Error('Choose a valid Tally taxability value.');
   if (gstRate != null && taxability !== 'Taxable' && gstRate !== 0) throw new Error('Only Taxable items can have a non-zero GST rate.');
@@ -243,7 +260,8 @@ function buildStockItemImportRequest(item, tallyCompany) {
   const taxableRate = taxability === 'Taxable' ? gstRate ?? 0 : 0;
   const tax = gstRate == null ? '' : `<GSTAPPLICABLE>${taxability === 'Non-GST' ? 'Not Applicable' : 'Applicable'}</GSTAPPLICABLE><GSTTYPEOFSUPPLY>Goods</GSTTYPEOFSUPPLY><GSTDETAILS.LIST><APPLICABLEFROM>${effectiveDate}</APPLICABLEFROM><CALCULATIONTYPE>On Value</CALCULATIONTYPE><SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS>${hsn ? `<HSNCODE>${xmlEscape(hsn)}</HSNCODE>` : ''}<TAXABILITY>${taxability}</TAXABILITY><ISREVERSECHARGEAPPLICABLE>No</ISREVERSECHARGEAPPLICABLE><TYPEOFSUPPLY>Goods</TYPEOFSUPPLY><GSTINELIGIBLEITC>No</GSTINELIGIBLEITC><STATEWISEDETAILS.LIST><STATENAME>~[~ Any</STATENAME><RATEDETAILS.LIST><GSTRATEDUTYHEAD>Central Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>${taxableRate / 2}</GSTRATE></RATEDETAILS.LIST><RATEDETAILS.LIST><GSTRATEDUTYHEAD>State Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>${taxableRate / 2}</GSTRATE></RATEDETAILS.LIST><RATEDETAILS.LIST><GSTRATEDUTYHEAD>Integrated Tax</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>${taxableRate}</GSTRATE></RATEDETAILS.LIST></STATEWISEDETAILS.LIST></GSTDETAILS.LIST>`;
   const hsnDetails = hsn ? `<HSNDETAILS.LIST><APPLICABLEFROM>${effectiveDate}</APPLICABLEFROM><HSNCODE>${xmlEscape(hsn)}</HSNCODE><SRCOFHSNDETAILS>Specify Details Here</SRCOFHSNDETAILS></HSNDETAILS.LIST>` : '';
-  return masterImportEnvelope(`<STOCKITEM Action="Create"><NAME>${escapedName}</NAME><PARENT>${xmlEscape(parent)}</PARENT><BASEUNITS>${xmlEscape(unit)}</BASEUNITS><NAME.LIST TYPE="String"><NAME>${escapedName}</NAME></NAME.LIST>${tax}${hsnDetails}</STOCKITEM>`, tallyCompany);
+  const descriptionDetails = description ? `<DESCRIPTION.LIST><DESCRIPTION>${xmlEscape(description)}</DESCRIPTION></DESCRIPTION.LIST>` : '';
+  return masterImportEnvelope(`<STOCKITEM Action="Create"><NAME>${escapedName}</NAME><PARENT>${xmlEscape(parent)}</PARENT><BASEUNITS>${xmlEscape(unit)}</BASEUNITS><NAME.LIST TYPE="String"><NAME>${escapedName}</NAME></NAME.LIST>${descriptionDetails}${tax}${hsnDetails}</STOCKITEM>`, tallyCompany);
 }
 
 function buildLedgerImportRequest(ledger, tallyCompany) {
@@ -275,10 +293,30 @@ function extractStockItems(body) {
     const elementName = contents.match(/<NAME(?:\s[^>]*)?>([\s\S]*?)<\/NAME\s*>/i)?.[1];
     const unit = contents.match(/<BASEUNITS(?:\s[^>]*)?>([\s\S]*?)<\/BASEUNITS\s*>/i)?.[1];
     const parent = contents.match(/<PARENT(?:\s[^>]*)?>([\s\S]*?)<\/PARENT\s*>/i)?.[1];
+    const hsn = contents.match(/<HSNCODE(?:\s[^>]*)?>([\s\S]*?)<\/HSNCODE\s*>/i)?.[1];
+    const description = contents.match(/<DESCRIPTION(?:\.LIST)?(?:\s[^>]*)?>([\s\S]*?)<\/DESCRIPTION(?:\.LIST)?\s*>/i)?.[1];
     const name = decodeXmlText(attributeName || elementName || '').trim();
-    if (name) items.push({ name, unit: decodeXmlText(unit || '').trim(), parent: decodeXmlText(parent || '').trim() });
+    if (name) items.push({
+      name,
+      unit: decodeXmlText(unit || '').trim(),
+      parent: decodeXmlText(parent || '').trim(),
+      hsn_code: decodeXmlText(String(hsn || '').replace(/<[^>]+>/g, '')).trim(),
+      description: decodeXmlText(String(description || '').replace(/<[^>]+>/g, '')).trim(),
+    });
   }
   return items;
+}
+
+function extractEntityNames(body, tagName) {
+  const names = [];
+  const entries = new RegExp(`<${tagName}\\b([^>]*?)(?:\\s*\\/\\s*>|>([\\s\\S]*?)<\\/${tagName}\\s*>)`, 'gi');
+  for (const match of String(body ?? '').matchAll(entries)) {
+    const attributeName = match[1].match(/\bNAME\s*=\s*(["'])(.*?)\1/i)?.[2];
+    const elementName = match[2]?.match(/<NAME(?:\s[^>]*)?>([\s\S]*?)<\/NAME\s*>/i)?.[1];
+    const name = decodeXmlText(attributeName || elementName || '').trim();
+    if (name) names.push(name);
+  }
+  return [...new Set(names)];
 }
 
 function extractLedgers(body) {
@@ -322,13 +360,43 @@ async function readTallyMasters(port, masterType, tallyCompany, fetchImpl) {
   return masterType === 'STOCK_ITEM' ? extractStockItems(response.text) : extractLedgers(response.text);
 }
 
+async function readTallyNames(port, kind, tallyCompany, fetchImpl) {
+  const request = kind === 'unit' ? buildUnitNamesRequest(tallyCompany) : buildStockGroupNamesRequest(tallyCompany);
+  const label = kind === 'unit' ? 'unit' : 'Stock Group';
+  const entityTag = kind === 'unit' ? 'UNIT' : 'STOCKGROUP';
+  const response = await postXml(port, request, fetchImpl);
+  if (!response.ok) {
+    const preview = safeResponsePreview(response.text);
+    throw new Error(`TallyPrime ${label} lookup returned HTTP ${response.status}.${preview ? ` Response: ${preview}` : ''}`);
+  }
+  const xml = xmlDocumentInfo(response.text);
+  if (!xml.valid) throw new Error(`${xml.error}${safeResponsePreview(response.text) ? ` Response: ${safeResponsePreview(response.text)}` : ''}`);
+  const errors = extractLineErrors(response.text);
+  if (errors.length) throw new Error(`TallyPrime ${label} lookup failed: ${errors.join('; ')}`);
+  const status = extractImportStatus(response.text);
+  if (status !== '1') throw new Error(`TallyPrime did not confirm the ${label} lookup${status ? ` (status ${status})` : ''}.`);
+  return extractEntityNames(response.text, entityTag);
+}
+
 async function createApprovedMaster(job, action, fetchImpl, onActivity = () => {}) {
   const port = normalizeTallyPort(job.port);
-  const tallyCompany = typeof job.tally_company === 'string' ? job.tally_company : null;
+  const configuredCompany = typeof job.tally_company === 'string' ? job.tally_company.trim() : '';
   const type = action.master_type;
   const name = String(action.master_name ?? '').trim();
+  if (type === 'STOCK_ITEM' && !configuredCompany) {
+    return { ok: false, error: 'The Tally company is not configured in PurchaseFlow. Select the correct company before creating this Stock Item.', response: null };
+  }
+  const tallyCompany = configuredCompany || null;
+  if (type === 'STOCK_ITEM' && normalizeStockIdentity(action.parent_group) !== normalizeStockIdentity(DEFAULT_STOCK_GROUP)) {
+    return { ok: false, error: `PurchaseFlow can create Stock Items only under the verified default Stock Group "${DEFAULT_STOCK_GROUP}". No Stock Item was created.`, response: null };
+  }
+  const requestedUnit = String(action.unit ?? '').trim();
   const expected = type === 'STOCK_ITEM'
-    ? { name, unit: String(action.unit ?? '').trim(), parent: String(action.parent_group ?? '').trim() }
+    ? {
+      name, unit: requestedUnit, parent: DEFAULT_STOCK_GROUP,
+      ...(String(action.hsn_code ?? '').trim() ? { hsn_code: String(action.hsn_code).trim() } : {}),
+      ...(String(action.description ?? '').trim() ? { description: String(action.description).trim() } : {}),
+    }
     : { name, parent: String(action.parent_group ?? '').trim(), gstin: String(action.gstin ?? '').trim() };
   if (!name || !expected.parent || (type === 'STOCK_ITEM' && !expected.unit)) {
     return { ok: false, error: 'The approved master details are incomplete; update them in PurchaseFlow.', response: null };
@@ -343,15 +411,46 @@ async function createApprovedMaster(job, action, fetchImpl, onActivity = () => {
   if (exact) {
     const matches = type === 'STOCK_ITEM'
       ? normalizeStockIdentity(exact.unit) === normalizeStockIdentity(expected.unit) && normalizeStockIdentity(exact.parent) === normalizeStockIdentity(expected.parent)
+        && (!expected.hsn_code || normalizeStockIdentity(exact.hsn_code) === normalizeStockIdentity(expected.hsn_code))
+        && (!expected.description || normalizeStockIdentity(exact.description) === normalizeStockIdentity(expected.description))
       : normalizeStockIdentity(exact.parent) === normalizeStockIdentity(expected.parent) && (!expected.gstin || normalizeStockIdentity(exact.gstin) === normalizeStockIdentity(expected.gstin));
-    if (!matches) return { ok: false, error: `TallyPrime already has "${name}" with different group, unit, or GSTIN details. No duplicate or alteration was attempted.`, response: null };
+    if (!matches) return { ok: false, error: `TallyPrime already has "${name}" with different group, unit, HSN, description, or GSTIN details. No duplicate or alteration was attempted.`, response: null };
     onActivity(`${type === 'STOCK_ITEM' ? 'Stock Item' : 'Ledger'} "${name}" already exists with the approved details; duplicate creation skipped.`);
-    return { ok: true, created: false, master: { ...expected, master_type: type } };
+    return { ok: true, created: false, master: type === 'STOCK_ITEM'
+      ? { ...expected, unit: exact.unit, parent: exact.parent, ...(exact.hsn_code ? { hsn_code: exact.hsn_code } : {}), ...(exact.description ? { description: exact.description } : {}), master_type: type }
+      : { ...expected, master_type: type } };
+  }
+
+  let stockItemAction = action;
+  if (type === 'STOCK_ITEM') {
+    let units;
+    try {
+      units = await readTallyNames(port, 'unit', tallyCompany, fetchImpl);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : 'Could not verify the selected unit in TallyPrime.', response: null };
+    }
+    const matchingUnit = units.find((unit) => normalizeStockIdentity(unit) === normalizeStockIdentity(requestedUnit));
+    if (!matchingUnit) {
+      return { ok: false, error: `Unit '${requestedUnit}' does not exist in TallyPrime. Please create this unit in TallyPrime first and try again.`, response: null };
+    }
+    let groups;
+    try {
+      groups = await readTallyNames(port, 'stock_group', tallyCompany, fetchImpl);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : 'Could not verify the default Stock Group in TallyPrime.', response: null };
+    }
+    const defaultGroup = groups.find((group) => normalizeStockIdentity(group) === normalizeStockIdentity(DEFAULT_STOCK_GROUP));
+    if (!defaultGroup) {
+      return { ok: false, error: `The default Stock Group "${DEFAULT_STOCK_GROUP}" is not available in the selected TallyPrime company. Create it in TallyPrime, then try again. No Stock Item was created.`, response: null };
+    }
+    stockItemAction = { ...action, unit: matchingUnit, parent_group: defaultGroup };
+    expected.unit = matchingUnit;
+    expected.parent = defaultGroup;
   }
 
   let requestBody;
   try {
-    requestBody = type === 'STOCK_ITEM' ? buildStockItemImportRequest(action, tallyCompany) : buildLedgerImportRequest(action, tallyCompany);
+    requestBody = type === 'STOCK_ITEM' ? buildStockItemImportRequest(stockItemAction, tallyCompany) : buildLedgerImportRequest(action, tallyCompany);
     onActivity(`Creating user-approved ${type === 'STOCK_ITEM' ? 'Stock Item' : 'Ledger'} in TallyPrime: ${name}`);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'The approved master details are invalid.', response: null };
@@ -381,13 +480,17 @@ async function createApprovedMaster(job, action, fetchImpl, onActivity = () => {
     const createdMaster = verified.find((row) => row.name === name);
     const matches = createdMaster && (type === 'STOCK_ITEM'
       ? normalizeStockIdentity(createdMaster.unit) === normalizeStockIdentity(expected.unit) && normalizeStockIdentity(createdMaster.parent) === normalizeStockIdentity(expected.parent)
+        && (!expected.hsn_code || normalizeStockIdentity(createdMaster.hsn_code) === normalizeStockIdentity(expected.hsn_code))
+        && (!expected.description || normalizeStockIdentity(createdMaster.description) === normalizeStockIdentity(expected.description))
       : normalizeStockIdentity(createdMaster.parent) === normalizeStockIdentity(expected.parent) && (!expected.gstin || normalizeStockIdentity(createdMaster.gstin) === normalizeStockIdentity(expected.gstin)));
     if (!matches) return { ok: false, error: `TallyPrime did not confirm the approved ${type === 'STOCK_ITEM' ? 'Stock Item' : 'Ledger'} with the exact group and details after import.`, response: createResponse.text };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'TallyPrime could not verify the approved master after import.', response: createResponse.text };
   }
   onActivity(`TallyPrime confirmed the approved ${type === 'STOCK_ITEM' ? 'Stock Item' : 'Ledger'} "${name}".`);
-  return { ok: true, created: true, master: { ...expected, ...action, master_type: type } };
+  return { ok: true, created: true, master: type === 'STOCK_ITEM'
+    ? { ...expected, ...stockItemAction, name, master_name: name, master_type: type }
+    : { ...expected, ...action, master_type: type } };
 }
 
 async function suggestTallyMasters(job, masterType, fetchImpl) {
@@ -427,8 +530,60 @@ async function sendPurchaseImport(job, fetchImpl) {
   return { ...parsed, response: responseText.slice(0, 40_000) };
 }
 
+function quantityWithUnit(value, unit) {
+  const text = String(value ?? '').trim();
+  const quantity = text.replace(/\s+[^\s]+$/, '').trim() || text;
+  return `${quantity} ${unit}`.trim();
+}
+
+function rateWithUnit(value, unit) {
+  const text = String(value ?? '').trim();
+  const rate = text.includes('/') ? text.slice(0, text.lastIndexOf('/')).trim() : text;
+  return `${rate}/${unit}`;
+}
+
+function withStockItemUnit(payload, mode, stockItemName, unit) {
+  const target = normalizeStockIdentity(stockItemName);
+  let matches = 0;
+  if (mode === 'XML') {
+    const entries = /<ALLINVENTORYENTRIES\.LIST\b[^>]*>[\s\S]*?<\/ALLINVENTORYENTRIES\.LIST\s*>/gi;
+    const updated = String(payload).replace(entries, (entry) => {
+      const name = entry.match(/<STOCKITEMNAME(?:\s[^>]*)?>([\s\S]*?)<\/STOCKITEMNAME\s*>/i)?.[1];
+      if (normalizeStockIdentity(decodeXmlText(name || '')) !== target) return entry;
+      matches += 1;
+      const replaceTag = (tag, transform) => entry.replace(new RegExp(`(<${tag}(?:\\s[^>]*)?>)([\\s\\S]*?)(</${tag}\\s*>)`, 'i'), (_all, start, value, end) => `${start}${xmlEscape(transform(decodeXmlText(value)))}${end}`);
+      return replaceTag('RATE', (value) => rateWithUnit(value, unit))
+        .replace(/<ACTUALQTY(?:\s[^>]*)?>([\s\S]*?)<\/ACTUALQTY\s*>/i, (_all, value) => `<ACTUALQTY>${xmlEscape(quantityWithUnit(decodeXmlText(value), unit))}</ACTUALQTY>`)
+        .replace(/<BILLEDQTY(?:\s[^>]*)?>([\s\S]*?)<\/BILLEDQTY\s*>/i, (_all, value) => `<BILLEDQTY>${xmlEscape(quantityWithUnit(decodeXmlText(value), unit))}</BILLEDQTY>`);
+    });
+    if (matches === 0) throw new Error(`The pending voucher has no line for Stock Item "${stockItemName}". It was not sent to TallyPrime.`);
+    return updated;
+  }
+  if (mode !== 'JSON' && mode !== 'JSONEX') throw new Error('The pending voucher uses an unsupported format and was not sent to TallyPrime.');
+  const data = JSON.parse(String(payload));
+  const visit = (value) => {
+    if (Array.isArray(value)) { value.forEach(visit); return; }
+    if (!value || typeof value !== 'object') return;
+    const entries = Object.entries(value);
+    const stockName = entries.find(([key]) => key.toLowerCase() === 'stockitemname')?.[1];
+    if (typeof stockName === 'string' && normalizeStockIdentity(stockName) === target) {
+      matches += 1;
+      for (const [key, current] of entries) {
+        const normalizedKey = key.toLowerCase();
+        if (normalizedKey === 'billedqty' || normalizedKey === 'actualqty') value[key] = quantityWithUnit(current, unit);
+        if (normalizedKey === 'rate') value[key] = rateWithUnit(current, unit);
+      }
+    }
+    Object.values(value).forEach(visit);
+  };
+  visit(data);
+  if (matches === 0) throw new Error(`The pending voucher has no line for Stock Item "${stockItemName}". It was not sent to TallyPrime.`);
+  return JSON.stringify(data);
+}
+
 async function processPurchaseWithStockRecovery(job, fetchImpl = globalThis.fetch, onActivity = () => {}) {
   let createdMaster = null;
+  let resolvedMaster = null;
   if (job.master_action) {
     const created = await createApprovedMaster(job, job.master_action, fetchImpl, onActivity);
     if (!created.ok) {
@@ -439,13 +594,26 @@ async function processPurchaseWithStockRecovery(job, fetchImpl = globalThis.fetc
         masterResolution: { master_type: type, status: 'CREATE_FAILED', requested_name: String(job.master_action.master_name ?? ''), message: String(created.error).slice(0, 2000), suggestions: [] },
       };
     }
-    if (created.created) createdMaster = created.master;
+    resolvedMaster = created.master;
+    if (created.created || created.master.master_type === 'STOCK_ITEM') createdMaster = created.master;
+  }
+  let voucherJob = job;
+  if (resolvedMaster?.master_type === 'STOCK_ITEM') {
+    try {
+      voucherJob = { ...job, payload: withStockItemUnit(job.payload, job.mode, resolvedMaster.name || resolvedMaster.master_name, resolvedMaster.unit) };
+    } catch (error) {
+      return {
+        ok: false, created: 0, altered: 0,
+        errors: [`TallyPrime confirmed the Stock Item, but the original purchase could not be resumed: ${error instanceof Error ? error.message : 'the unit could not be applied.'}`],
+        voucherNumber: null, response: null, missingMaster: null, createdMaster,
+      };
+    }
   }
   let first;
   try {
-    first = await sendPurchaseImport(job, fetchImpl);
+    first = await sendPurchaseImport(voucherJob, fetchImpl);
   } catch (error) {
-    return importFailure(error);
+    return { ...importFailure(error), ...(createdMaster ? { createdMaster } : {}) };
   }
   if (first.ok) return { ...first, ...(createdMaster ? { createdMaster } : {}) };
   if (first.created + first.altered > 0) {
@@ -644,4 +812,4 @@ function newRequestId() {
   return crypto.randomUUID();
 }
 
-module.exports = { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, buildStockItemNamesRequest, buildStockItemImportRequest, buildLedgerImportRequest, buildLedgerNamesRequest, extractStockItems, extractLedgers, processPurchaseWithStockRecovery, makeResult, newRequestId };
+module.exports = { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, buildStockItemNamesRequest, buildUnitNamesRequest, buildStockGroupNamesRequest, buildStockItemImportRequest, buildLedgerImportRequest, buildLedgerNamesRequest, extractStockItems, extractLedgers, withStockItemUnit, processPurchaseWithStockRecovery, makeResult, newRequestId };

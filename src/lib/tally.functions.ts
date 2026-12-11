@@ -84,6 +84,7 @@ const TallyMasterResolutionInput = z.object({
   parent_group: z.string().trim().max(200).optional(),
   unit: z.string().trim().max(60).optional(),
   hsn_code: z.string().trim().max(32).optional(),
+  description: z.string().trim().max(2000).optional(),
   gst_rate: z.number().min(0).max(100).optional(),
   taxability: z.enum(["Taxable", "Exempt", "Nil Rated", "Non-GST"]).optional(),
   applicable_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -93,8 +94,9 @@ const TallyMasterResolutionInput = z.object({
   phone: z.string().trim().max(40).optional(),
 }).superRefine((value, ctx) => {
   if (value.action !== "CREATE_NEW") return;
-  if (!value.parent_group) ctx.addIssue({ code: "custom", path: ["parent_group"], message: "Enter the Tally group." });
-  if (value.master_type === "STOCK_ITEM" && !value.unit) ctx.addIssue({ code: "custom", path: ["unit"], message: "Enter an existing Tally unit." });
+  if (value.master_type === "LEDGER" && !value.parent_group) ctx.addIssue({ code: "custom", path: ["parent_group"], message: "Enter the Tally group." });
+  if (value.master_type === "STOCK_ITEM" && value.parent_group !== "Primary") ctx.addIssue({ code: "custom", path: ["parent_group"], message: "Stock Items use the verified Primary Stock Group." });
+  if (value.master_type === "STOCK_ITEM" && !value.unit) ctx.addIssue({ code: "custom", path: ["unit"], message: "Enter the unit shown on the purchase bill." });
   if (value.master_type === "STOCK_ITEM" && value.gst_rate != null && !value.taxability) ctx.addIssue({ code: "custom", path: ["taxability"], message: "Choose the Stock Item's taxability." });
   if (value.master_type === "STOCK_ITEM" && value.gst_rate != null && value.taxability !== "Taxable" && value.gst_rate !== 0) ctx.addIssue({ code: "custom", path: ["gst_rate"], message: "Only Taxable items can have a non-zero GST rate." });
 });

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "crypto";
 import { z } from "zod";
 import { preparePurchasePayload } from "./index";
-import { loadPurchaseInput } from "./load";
+import { applyTallyStockUnitMappings, loadPurchaseInput } from "./load";
 import { parseImportResponse, verifyBridgeReportedResult } from "./responseParser";
 import { DEFAULT_LEDGERS } from "./voucherBuilder";
 import type { TallyMode } from "./types";
@@ -15,6 +15,14 @@ const json = (body: unknown, status = 200) =>
 
 async function admin() {
   return (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+}
+
+async function loadPurchaseWithTallyUnits(sb: Awaited<ReturnType<typeof admin>>, companyId: string, purchaseId: string) {
+  const purchase = await loadPurchaseInput(sb, companyId, purchaseId);
+  const names = [...new Set(purchase.items.map((item) => item.stockItemName || item.name).filter(Boolean))];
+  if (!names.length) return purchase;
+  const { data: masters } = await sb.from("tally_stock_items").select("name, base_unit").eq("company_id", companyId).in("name", names).limit(1000);
+  return applyTallyStockUnitMappings(purchase, masters ?? []);
 }
 
 export type Bridge = { id: string; company_id: string; name: string };
@@ -45,6 +53,7 @@ const ApprovedMasterActionSchema = z.object({
   parent_group: z.string().trim().min(1).max(200),
   unit: z.string().trim().min(1).max(60).optional(),
   hsn_code: z.string().trim().max(32).optional(),
+  description: z.string().trim().max(2000).optional(),
   gst_rate: z.number().min(0).max(100).optional(),
   taxability: z.enum(["Taxable", "Exempt", "Nil Rated", "Non-GST"]).optional(),
   applicable_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -54,6 +63,7 @@ const ApprovedMasterActionSchema = z.object({
   phone: z.string().trim().max(40).optional(),
 }).superRefine((value, ctx) => {
   if (value.master_type === "STOCK_ITEM" && !value.unit) ctx.addIssue({ code: "custom", path: ["unit"], message: "A Stock Item needs a Tally unit." });
+  if (value.master_type === "STOCK_ITEM" && value.parent_group !== "Primary") ctx.addIssue({ code: "custom", path: ["parent_group"], message: "Stock Items must use the verified Primary Stock Group." });
   if (value.master_type === "STOCK_ITEM" && value.gst_rate != null && !value.taxability) ctx.addIssue({ code: "custom", path: ["taxability"], message: "Stock Item GST rate requires taxability." });
   if (value.master_type === "STOCK_ITEM" && value.gst_rate != null && value.taxability !== "Taxable" && value.gst_rate !== 0) ctx.addIssue({ code: "custom", path: ["gst_rate"], message: "Only Taxable items can have a non-zero GST rate." });
 });
@@ -79,6 +89,7 @@ const MasterCreatedSchema = z.object({
   parent_group: z.string().trim().max(200).optional(),
   unit: z.string().trim().max(60).optional(),
   hsn_code: z.string().trim().max(32).optional(),
+  description: z.string().trim().max(2000).optional(),
   gst_rate: z.number().min(0).max(100).optional(),
   gstin: z.string().trim().max(15).optional(),
 });
@@ -139,7 +150,7 @@ export async function handleFetchJobs(request: Request) {
     const { data: claimed } = await (r.status === "SYNCING" ? claim.eq("bridge_id", b.id) : claim).select("id").maybeSingle();
     if (!claimed) continue;
     try {
-      const input = await loadPurchaseInput(sb, b.company_id, r.purchase_id);
+      const input = await loadPurchaseWithTallyUnits(sb, b.company_id, r.purchase_id);
       const prep = preparePurchasePayload(input, mode, settings?.tally_company_name ?? null, ledgerMappings);
       if (!prep.ok) {
         await sb.from("tally_sync_queue").update({ status: "FAILED", last_error: prep.errors.join(" "), locked_at: null }).eq("id", r.id);

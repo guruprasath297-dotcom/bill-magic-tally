@@ -8,6 +8,25 @@ export function resolveTallyUnit(productUnit: string | null, purchaseItemUnit: s
   return preferred || fallback || null;
 }
 
+export function applyTallyStockUnitMappings(
+  purchase: TallyPurchaseInput,
+  mappings: { name: string; base_unit: string | null }[],
+): TallyPurchaseInput {
+  const normalize = (value: string) => value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  const units = new Map(mappings.flatMap((mapping) => {
+    const unit = mapping.base_unit?.trim();
+    return unit ? [[normalize(mapping.name), unit] as const] : [];
+  }));
+  return {
+    ...purchase,
+    items: purchase.items.map((item) => {
+      const masterName = item.stockItemName || item.name;
+      const tallyUnit = units.get(normalize(masterName));
+      return tallyUnit ? { ...item, unit: tallyUnit } : item;
+    }),
+  };
+}
+
 /** Loads a purchase as Tally input. Always filtered by company to keep companies isolated. */
 export async function loadPurchaseInput(sb: SupabaseClient<Database>, companyId: string, purchaseId: string): Promise<TallyPurchaseInput> {
   const { data: inv, error } = await sb.from("purchase_invoices")
