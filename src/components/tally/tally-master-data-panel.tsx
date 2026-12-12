@@ -118,6 +118,7 @@ export function TallyMasterDataPanel({ companyId, canEdit }: { companyId: string
   const rows = useQuery({
     queryKey: ["tally-master-rows", companyId, type, search],
     queryFn: () => loadMasterRows(companyId, type, search),
+    refetchInterval: 10_000,
   });
 
   const syncNow = async () => {
@@ -180,7 +181,7 @@ export function TallyMasterDataPanel({ companyId, canEdit }: { companyId: string
           <Badge variant={failed ? "destructive" : data?.run?.status === "RUNNING" || data?.run?.status === "QUEUED" ? "secondary" : "outline"}>
             {statusLabel(data?.run?.status)}
           </Badge>
-          {canEdit && <Button size="sm" onClick={syncNow} disabled={requesting || data?.run?.status === "RUNNING" || data?.run?.status === "QUEUED"}>
+          {canEdit && <Button size="sm" onClick={syncNow} disabled={requesting || !data?.companyName || data?.run?.status === "RUNNING" || data?.run?.status === "QUEUED"}>
             <RefreshCw className={`h-4 w-4 ${requesting || data?.run?.status === "RUNNING" ? "animate-spin" : ""}`} />
             {requesting ? "Queueing…" : "Sync Now"}
           </Button>}

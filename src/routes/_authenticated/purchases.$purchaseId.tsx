@@ -181,16 +181,21 @@ function PurchaseDetail() {
       invoice_number: inv.invoice_number ?? "", invoice_date: inv.invoice_date ?? "", due_date: inv.due_date ?? "",
       tax_type: ex?.ai?.tax_type ?? (Number(inv.igst) > 0 ? "IGST" : "CGST_SGST"),
     },
-    rows: items.map((it): Row => ({
-      key: it.id, id: it.id, product_id: it.product_id, product_name: (it.products as { name: string } | null)?.name ?? null, raw_product_name: it.raw_product_name,
-      tally_stock_item_name: (it.products as { tally_stock_item_name: string | null } | null)?.tally_stock_item_name ?? null,
-      previous_tally_stock_item_name: null,
-      hsn: it.hsn, unit: it.unit, quantity: Number(it.quantity), free_quantity: Number(it.free_quantity), rate: Number(it.rate),
-      discount_amount: Number(it.discount_amount) || (Number(it.discount_percent) ? Math.round(Number(it.quantity) * Number(it.rate) * Number(it.discount_percent)) / 100 : 0),
-      discount_percent: Number(it.discount_percent), gst_percent: Number(it.gst_percent), cgst_amount: Number(it.cgst_amount), sgst_amount: Number(it.sgst_amount),
-      igst_amount: Number(it.igst_amount), cess_amount: Number(it.cess_amount), taxable_amount: Number(it.taxable_amount), total_amount: Number(it.total_amount),
-      conf: it.manually_verified ? {} : ((it.field_confidence ?? {}) as Record<string, number>), match_status: it.match_status,
-    })),
+    rows: items.map((it): Row => {
+      const product = it.products as { name: string; tally_stock_item_name: string | null } | null;
+      const previousMapping = product?.tally_stock_item_name ?? null;
+      const activeMapping = previousMapping && tallyStockItemsQ.data?.some((master) => master.name === previousMapping) ? previousMapping : null;
+      return {
+        key: it.id, id: it.id, product_id: it.product_id, product_name: product?.name ?? null, raw_product_name: it.raw_product_name,
+        tally_stock_item_name: activeMapping,
+        previous_tally_stock_item_name: previousMapping && !activeMapping ? previousMapping : null,
+        hsn: it.hsn, unit: it.unit, quantity: Number(it.quantity), free_quantity: Number(it.free_quantity), rate: Number(it.rate),
+        discount_amount: Number(it.discount_amount) || (Number(it.discount_percent) ? Math.round(Number(it.quantity) * Number(it.rate) * Number(it.discount_percent)) / 100 : 0),
+        discount_percent: Number(it.discount_percent), gst_percent: Number(it.gst_percent), cgst_amount: Number(it.cgst_amount), sgst_amount: Number(it.sgst_amount),
+        igst_amount: Number(it.igst_amount), cess_amount: Number(it.cess_amount), taxable_amount: Number(it.taxable_amount), total_amount: Number(it.total_amount),
+        conf: it.manually_verified ? {} : ((it.field_confidence ?? {}) as Record<string, number>), match_status: it.match_status,
+      };
+    }),
     totals: { subtotal: Number(inv.subtotal), discount: Number(inv.discount), taxable_amount: Number(inv.taxable_amount), cgst: Number(inv.cgst), sgst: Number(inv.sgst), igst: Number(inv.igst), cess: Number(inv.cess), round_off: Number(inv.round_off), grand_total: Number(inv.grand_total) } as Totals,
     headerConf: Object.fromEntries([
       ...(["supplier_name", "supplier_gstin", "invoice_number", "invoice_date", "due_date"] as const).map((k) => [k, ex?.ai?.[k]?.confidence ?? 100]),

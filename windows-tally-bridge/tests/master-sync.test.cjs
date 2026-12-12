@@ -85,3 +85,20 @@ test('an unsuccessful master export aborts before completion', async () => {
   ), /did not confirm the STOCK ITEM export/);
   assert.equal(events.some((event) => event.event === 'complete'), false);
 });
+
+test('master uploads are split into batches of at most 200 rows', async () => {
+  const items = Array.from({ length: 205 }, (_, index) => `<TALLYMESSAGE><STOCKITEM NAME="Item ${index}"><NAME>Item ${index}</NAME><ALTERID>${index + 1}</ALTERID></STOCKITEM></TALLYMESSAGE>`).join('');
+  const stockResponse = `<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA>${items}</DATA></BODY></ENVELOPE>`;
+  const emptyResponse = '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA /></BODY></ENVELOPE>';
+  const responses = [stockResponse, emptyResponse, emptyResponse, emptyResponse, emptyResponse, emptyResponse];
+  const events = [];
+
+  await synchronizeTallyMasters(
+    { id: 'run-1', sync_mode: 'FULL', since_alter_id: 0, company: 'Thamarai Traders', port: 9000 },
+    async () => mockResponse(responses.shift()),
+    async (event) => { events.push(event); },
+  );
+
+  const stockBatches = events.filter((event) => event.event === 'batch' && event.master_type === 'STOCK_ITEM');
+  assert.deepEqual(stockBatches.map((event) => event.records.length), [200, 5]);
+});
