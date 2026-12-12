@@ -13,4 +13,5 @@
 - [x] Build portable Windows x64 Bridge 1.0.7 with explicit-approval-only master creation and verified packaging
 - [x] Replace automatic missing-master creation with user-approved Stock Item and Ledger resolution, company-scoped standard-ledger mapping, pending queue state, and preserved idempotency
 - [x] Update Stock Item approval to four fields, verify the Tally company unit and safe default group, map HSN/description, and resume the same purchase; test Bridge recovery
+- [ ] Implement authenticated Tally master synchronization, searchable Tally data, persistent bill-to-master matching, and safe periodic reconciliation
 - [ ] Build/verify the setup installer on Windows and confirm a real TallyPrime purchase sync (requires the user's Windows PC and TallyPrime)
