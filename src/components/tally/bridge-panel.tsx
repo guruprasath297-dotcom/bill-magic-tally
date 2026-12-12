@@ -88,7 +88,7 @@ export function BridgePanel({ companyId, canEdit }: { companyId: string; canEdit
               </div>
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-3">
                 {[["Computer name", b.computer_name ?? "—"], ["Last heartbeat", fmt(b.last_heartbeat_at)], ["Tally status", stale ? "Unknown" : b.tally_running ? "Running" : "Not running"],
-                  ["Tally company", b.tally_company ?? "—"], ["Bridge version", b.bridge_version ?? "—"], ["Token", `${b.token_prefix}…`]].map(([k, v]) => (
+                  ["First company reported", b.tally_company ?? "—"], ["Bridge version", b.bridge_version ?? "—"], ["Token", `${b.token_prefix}…`]].map(([k, v]) => (
                   <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="truncate">{v}</dd></div>
                 ))}
               </dl>

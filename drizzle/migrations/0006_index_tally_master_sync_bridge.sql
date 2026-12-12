@@ -1,0 +1,1 @@
+CREATE INDEX tally_master_sync_runs_bridge_id_idx ON public.tally_master_sync_runs(bridge_id);

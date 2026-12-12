@@ -125,7 +125,7 @@ function extractCompanies(body) {
     const name = attributeName || elementName;
     return name ? name.replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').trim() : null;
   }).filter(Boolean);
-  return { count: entries.length, name: names[0] || null };
+  return { count: entries.length, name: names[0] || null, names };
 }
 
 function xmlEscape(value) {
@@ -231,6 +231,31 @@ function buildLedgerNamesRequest(tallyCompany) {
   return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>PurchaseFlow Ledger Names</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>${company}</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION ISMODIFY="No" ISFIXED="No" ISINITIALIZE="Yes" ISOPTION="No" ISINTERNAL="No" NAME="PurchaseFlow Ledger Names"><TYPE>Ledger</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD><NATIVEMETHOD>Parent</NATIVEMETHOD><NATIVEMETHOD>PartyGSTIN</NATIVEMETHOD></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
 }
 
+const MASTER_SYNC_TYPES = [
+  { type: 'STOCK_ITEM', tallyType: 'Stock Item', xmlTag: 'STOCKITEM', fields: ['Name', 'GUID', 'MasterID', 'AlterID', 'Parent', 'BaseUnits', 'HSNCode', 'Description', 'GSTRate', 'GSTDetails.*', 'HSNDetails.*'] },
+  { type: 'LEDGER', tallyType: 'Ledger', xmlTag: 'LEDGER', fields: ['Name', 'GUID', 'MasterID', 'AlterID', 'Parent', 'PartyGSTIN'] },
+  { type: 'UNIT', tallyType: 'Unit', xmlTag: 'UNIT', fields: ['Name', 'GUID', 'MasterID', 'AlterID', 'OriginalName', 'FormalName', 'DecimalPlaces'] },
+  { type: 'STOCK_GROUP', tallyType: 'Stock Group', xmlTag: 'STOCKGROUP', fields: ['Name', 'GUID', 'MasterID', 'AlterID', 'Parent'] },
+  { type: 'LEDGER_GROUP', tallyType: 'Group', xmlTag: 'GROUP', fields: ['Name', 'GUID', 'MasterID', 'AlterID', 'Parent'] },
+  { type: 'GODOWN', tallyType: 'Godown', xmlTag: 'GODOWN', fields: ['Name', 'GUID', 'MasterID', 'AlterID', 'Parent'] },
+];
+
+function buildMasterCollectionRequest(masterType, tallyCompany, sinceAlterId = 0) {
+  const spec = MASTER_SYNC_TYPES.find((item) => item.type === masterType);
+  if (!spec) throw new Error(`Unsupported Tally master type: ${masterType}`);
+  const cursor = Number(sinceAlterId);
+  if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error('The Tally alteration cursor is invalid.');
+  const company = typeof tallyCompany === 'string' && tallyCompany.trim()
+    ? `<SVCURRENTCOMPANY>${xmlEscape(tallyCompany)}</SVCURRENTCOMPANY>`
+    : '';
+  const filter = cursor > 0
+    ? `<FILTERS>PurchaseFlowAltered</FILTERS>&lt;SYSTEM TYPE="Formulae" NAME="PurchaseFlowAltered"&gt;$AlterID &gt; ${cursor}&lt;/SYSTEM&gt;`
+    : '';
+  const methods = spec.fields.map((field) => `<NATIVEMETHOD>${field}</NATIVEMETHOD>`).join('');
+  const collectionName = `PurchaseFlow ${spec.type} Masters`;
+  return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>${collectionName}</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>${company}</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION ISMODIFY="No" ISFIXED="No" ISINITIALIZE="Yes" ISOPTION="No" ISINTERNAL="No" NAME="${collectionName}"><TYPE>${spec.tallyType}</TYPE>${methods}${filter}</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
+}
+
 function masterImportEnvelope(masterXml, tallyCompany) {
   const company = typeof tallyCompany === 'string' && tallyCompany.trim()
     ? `<SVCURRENTCOMPANY>${xmlEscape(tallyCompany)}</SVCURRENTCOMPANY>`
@@ -283,6 +308,25 @@ function buildLedgerImportRequest(ledger, tallyCompany) {
   return masterImportEnvelope(`<LEDGER Action="Create"><NAME>${xmlEscape(name)}</NAME><PARENT>${xmlEscape(parent)}</PARENT>${details}</LEDGER>`, tallyCompany);
 }
 
+function xmlTagValue(contents, tag) {
+  const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const value = String(contents ?? '').match(new RegExp(`<${escapedTag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escapedTag}\\s*>`, 'i'))?.[1];
+  return value == null ? '' : decodeXmlText(value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+}
+
+function parseAlterId(contents) {
+  const raw = xmlTagValue(contents, 'ALTERID');
+  const value = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function extractStockGstRate(contents) {
+  const rates = [...String(contents ?? '').matchAll(/<GSTRATE(?:\s[^>]*)?>([\s\S]*?)<\/GSTRATE\s*>/gi)]
+    .map((match) => Number.parseFloat(String(match[1]).replace(/<[^>]+>/g, ' ').trim()))
+    .filter((rate) => Number.isFinite(rate) && rate >= 0 && rate <= 100);
+  return rates.length ? Math.max(...rates) : null;
+}
+
 function extractStockItems(body) {
   const items = [];
   const entries = /<STOCKITEM\b([^>]*)>([\s\S]*?)<\/STOCKITEM\s*>/gi;
@@ -291,17 +335,22 @@ function extractStockItems(body) {
     const contents = match[2];
     const attributeName = attributes.match(/\bNAME\s*=\s*(["'])(.*?)\1/i)?.[2];
     const elementName = contents.match(/<NAME(?:\s[^>]*)?>([\s\S]*?)<\/NAME\s*>/i)?.[1];
-    const unit = contents.match(/<BASEUNITS(?:\s[^>]*)?>([\s\S]*?)<\/BASEUNITS\s*>/i)?.[1];
-    const parent = contents.match(/<PARENT(?:\s[^>]*)?>([\s\S]*?)<\/PARENT\s*>/i)?.[1];
-    const hsn = contents.match(/<HSNCODE(?:\s[^>]*)?>([\s\S]*?)<\/HSNCODE\s*>/i)?.[1];
-    const description = contents.match(/<DESCRIPTION(?:\.LIST)?(?:\s[^>]*)?>([\s\S]*?)<\/DESCRIPTION(?:\.LIST)?\s*>/i)?.[1];
+    const unit = xmlTagValue(contents, 'BASEUNITS');
+    const parent = xmlTagValue(contents, 'PARENT');
+    const hsn = xmlTagValue(contents, 'HSNCODE');
+    const description = xmlTagValue(contents, 'DESCRIPTION');
     const name = decodeXmlText(attributeName || elementName || '').trim();
     if (name) items.push({
       name,
-      unit: decodeXmlText(unit || '').trim(),
-      parent: decodeXmlText(parent || '').trim(),
-      hsn_code: decodeXmlText(String(hsn || '').replace(/<[^>]+>/g, '')).trim(),
-      description: decodeXmlText(String(description || '').replace(/<[^>]+>/g, '')).trim(),
+      unit: unit || null,
+      parent: parent || null,
+      base_unit: unit || null,
+      parent_group: parent || null,
+      hsn_code: hsn || null,
+      gst_rate: extractStockGstRate(contents),
+      description: description || null,
+      tally_guid: xmlTagValue(contents, 'GUID') || null,
+      alter_id: parseAlterId(contents),
     });
   }
   return items;
@@ -325,21 +374,24 @@ function extractLedgers(body) {
   for (const match of String(body ?? '').matchAll(entries)) {
     const attributeName = match[1].match(/\bNAME\s*=\s*(["'])(.*?)\1/i)?.[2];
     const contents = match[2];
-    const elementName = contents.match(/<NAME(?:\s[^>]*)?>([\s\S]*?)<\/NAME\s*>/i)?.[1];
-    const parent = contents.match(/<PARENT(?:\s[^>]*)?>([\s\S]*?)<\/PARENT\s*>/i)?.[1];
-    const gstin = contents.match(/<PARTYGSTIN(?:\s[^>]*)?>([\s\S]*?)<\/PARTYGSTIN\s*>/i)?.[1];
+    const elementName = xmlTagValue(contents, 'NAME');
+    const parent = xmlTagValue(contents, 'PARENT');
+    const gstin = xmlTagValue(contents, 'PARTYGSTIN');
     const name = decodeXmlText(attributeName || elementName || '').trim();
-    if (name) ledgers.push({ name, parent: decodeXmlText(parent || '').trim(), gstin: decodeXmlText(gstin || '').trim() });
+    if (name) ledgers.push({
+      name, parent: parent || null, parent_group: parent || null, gstin: gstin || null,
+      tally_guid: xmlTagValue(contents, 'GUID') || null, alter_id: parseAlterId(contents),
+    });
   }
   return ledgers;
 }
 
-async function postXml(port, body, fetchImpl) {
+async function postXml(port, body, fetchImpl, timeoutMs = 15_000) {
   const response = await fetchImpl(`http://127.0.0.1:${port}`, {
     method: 'POST',
     headers: { 'content-type': 'text/xml; charset=utf-8', accept: 'application/xml, text/xml' },
     body,
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   return { ok: response.ok, status: response.status, text: await response.text() };
 }
@@ -376,6 +428,77 @@ async function readTallyNames(port, kind, tallyCompany, fetchImpl) {
   const status = extractImportStatus(response.text);
   if (status !== '1') throw new Error(`TallyPrime did not confirm the ${label} lookup${status ? ` (status ${status})` : ''}.`);
   return extractEntityNames(response.text, entityTag);
+}
+
+function extractMasterRows(body, masterType) {
+  if (masterType === 'STOCK_ITEM') return extractStockItems(body);
+  if (masterType === 'LEDGER') return extractLedgers(body);
+  const spec = MASTER_SYNC_TYPES.find((item) => item.type === masterType);
+  if (!spec) throw new Error(`Unsupported Tally master type: ${masterType}`);
+  const entries = new RegExp(`<${spec.xmlTag}\\b([^>]*)>([\\s\\S]*?)<\\/${spec.xmlTag}\\s*>`, 'gi');
+  const rows = [];
+  for (const match of String(body ?? '').matchAll(entries)) {
+    const attributes = match[1];
+    const contents = match[2];
+    const attributeName = attributes.match(/\bNAME\s*=\s*(["'])(.*?)\1/i)?.[2];
+    const name = decodeXmlText(attributeName || xmlTagValue(contents, 'NAME')).trim();
+    if (!name) continue;
+    const row = {
+      name,
+      parent_group: xmlTagValue(contents, 'PARENT') || null,
+      tally_guid: xmlTagValue(contents, 'GUID') || null,
+      alter_id: parseAlterId(contents),
+    };
+    if (masterType === 'UNIT') {
+      const formalName = xmlTagValue(contents, 'FORMALNAME') || xmlTagValue(contents, 'ORIGINALNAME');
+      const decimalPlaces = Number.parseInt(xmlTagValue(contents, 'DECIMALPLACES'), 10);
+      Object.assign(row, {
+        formal_name: formalName || null,
+        decimal_places: Number.isInteger(decimalPlaces) && decimalPlaces >= 0 && decimalPlaces <= 8 ? decimalPlaces : 0,
+      });
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+async function readTallyMasterSet(port, masterType, tallyCompany, sinceAlterId, fetchImpl = globalThis.fetch) {
+  const request = buildMasterCollectionRequest(masterType, tallyCompany, sinceAlterId);
+  const response = await postXml(port, request, fetchImpl, 120_000);
+  if (!response.ok) throw new Error(`TallyPrime ${masterType.replaceAll('_', ' ')} export returned HTTP ${response.status}.${safeResponsePreview(response.text) ? ` ${safeResponsePreview(response.text)}` : ''}`);
+  const xml = xmlDocumentInfo(response.text);
+  if (!xml.valid) throw new Error(`${xml.error}${safeResponsePreview(response.text) ? ` ${safeResponsePreview(response.text)}` : ''}`);
+  const errors = extractLineErrors(response.text);
+  if (errors.length) throw new Error(`TallyPrime ${masterType.replaceAll('_', ' ')} export failed: ${errors.join('; ')}`);
+  const status = extractImportStatus(response.text);
+  if (status !== '1') throw new Error(`TallyPrime did not confirm the ${masterType.replaceAll('_', ' ')} export${status ? ` (status ${status})` : ''}.`);
+  const records = extractMasterRows(response.text, masterType);
+  const maxAlterId = records.reduce((max, row) => Math.max(max, row.alter_id ?? 0), 0);
+  return { records, maxAlterId };
+}
+
+async function synchronizeTallyMasters(job, fetchImpl, sendCloudEvent, onActivity = () => {}) {
+  if (!job || !job.id || !['FULL', 'INCREMENTAL'].includes(job.sync_mode) || !job.company) {
+    throw new Error('PurchaseFlow sent an incomplete Tally master synchronization request.');
+  }
+  const port = normalizeTallyPort(job.port);
+  const sinceAlterId = job.sync_mode === 'INCREMENTAL' ? Number(job.since_alter_id) || 0 : 0;
+  let maxAlterId = sinceAlterId;
+  const counts = {};
+
+  for (const spec of MASTER_SYNC_TYPES) {
+    onActivity(`Reading ${spec.type.replaceAll('_', ' ').toLowerCase()} from ${job.company}.`);
+    const result = await readTallyMasterSet(port, spec.type, job.company, sinceAlterId, fetchImpl);
+    for (let offset = 0; offset < result.records.length; offset += 200) {
+      await sendCloudEvent({ event: 'batch', run_id: job.id, master_type: spec.type, records: result.records.slice(offset, offset + 200) });
+    }
+    await sendCloudEvent({ event: 'type_complete', run_id: job.id, master_type: spec.type, count: result.records.length, max_alter_id: result.maxAlterId });
+    counts[spec.type] = result.records.length;
+    maxAlterId = Math.max(maxAlterId, result.maxAlterId);
+  }
+
+  await sendCloudEvent({ event: 'complete', run_id: job.id, max_alter_id: maxAlterId });
+  return { counts, maxAlterId };
 }
 
 async function createApprovedMaster(job, action, fetchImpl, onActivity = () => {}) {
@@ -738,7 +861,7 @@ async function checkTallyConnection(port, fetchImpl = globalThis.fetch) {
     `TallyPrime XML test successful. Company count: ${companies.count}.`,
     ...(companies.name ? [`Company detected: ${companies.name}.`] : []),
   ].join(' ');
-  return { running: true, status: 'CONNECTED', company: companies.name, companyCount: companies.count, version: null, port: boundedPort, httpStatus: response.status, error: null, message: detail };
+  return { running: true, status: 'CONNECTED', company: companies.name, companies: companies.names, companyCount: companies.count, version: null, port: boundedPort, httpStatus: response.status, error: null, message: detail };
 }
 
 function parseTallyResponse(body) {
@@ -812,4 +935,4 @@ function newRequestId() {
   return crypto.randomUUID();
 }
 
-module.exports = { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, buildStockItemNamesRequest, buildUnitNamesRequest, buildStockGroupNamesRequest, buildStockItemImportRequest, buildLedgerImportRequest, buildLedgerNamesRequest, extractStockItems, extractLedgers, withStockItemUnit, processPurchaseWithStockRecovery, makeResult, newRequestId };
+module.exports = { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, buildStockItemNamesRequest, buildUnitNamesRequest, buildStockGroupNamesRequest, buildStockItemImportRequest, buildLedgerImportRequest, buildLedgerNamesRequest, buildMasterCollectionRequest, extractMasterRows, extractStockItems, extractLedgers, readTallyMasterSet, synchronizeTallyMasters, withStockItemUnit, processPurchaseWithStockRecovery, makeResult, newRequestId };

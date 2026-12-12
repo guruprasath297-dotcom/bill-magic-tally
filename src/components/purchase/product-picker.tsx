@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export type ProductOpt = { id: string; name: string; sku: string | null; unit: string | null; current_stock: number };
+export type ProductOpt = { id: string; name: string; sku: string | null; unit: string | null; current_stock: number; tally_stock_item_name?: string | null };
 
 export function ProductPicker({ products, label, onPick, initialSearch }: { products: ProductOpt[]; label: string; onPick: (p: ProductOpt) => void; initialSearch?: string }) {
   const [open, setOpen] = useState(false);

@@ -30,6 +30,7 @@ import { Route as AuthenticatedSuppliersSupplierIdRouteImport } from './routes/_
 import { Route as ApiPublicTallyBridgeConfigRouteImport } from './routes/api/public/tally-bridge/config'
 import { Route as ApiPublicTallyBridgeHeartbeatRouteImport } from './routes/api/public/tally-bridge/heartbeat'
 import { Route as ApiPublicTallyBridgeJobsRouteImport } from './routes/api/public/tally-bridge/jobs'
+import { Route as ApiPublicTallyBridgeMasterSyncRouteImport } from './routes/api/public/tally-bridge/master-sync'
 import { Route as ApiPublicTallyBridgeResultRouteImport } from './routes/api/public/tally-bridge/result'
 
 const IndexRoute = IndexRouteImport.update({
@@ -145,6 +146,12 @@ const ApiPublicTallyBridgeJobsRoute =
     path: '/api/public/tally-bridge/jobs',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicTallyBridgeMasterSyncRoute =
+  ApiPublicTallyBridgeMasterSyncRouteImport.update({
+    id: '/api/public/tally-bridge/master-sync',
+    path: '/api/public/tally-bridge/master-sync',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicTallyBridgeResultRoute =
   ApiPublicTallyBridgeResultRouteImport.update({
     id: '/api/public/tally-bridge/result',
@@ -173,6 +180,7 @@ export interface FileRoutesByFullPath {
   '/api/public/tally-bridge/config': typeof ApiPublicTallyBridgeConfigRoute
   '/api/public/tally-bridge/heartbeat': typeof ApiPublicTallyBridgeHeartbeatRoute
   '/api/public/tally-bridge/jobs': typeof ApiPublicTallyBridgeJobsRoute
+  '/api/public/tally-bridge/master-sync': typeof ApiPublicTallyBridgeMasterSyncRoute
   '/api/public/tally-bridge/result': typeof ApiPublicTallyBridgeResultRoute
 }
 export interface FileRoutesByTo {
@@ -196,6 +204,7 @@ export interface FileRoutesByTo {
   '/api/public/tally-bridge/config': typeof ApiPublicTallyBridgeConfigRoute
   '/api/public/tally-bridge/heartbeat': typeof ApiPublicTallyBridgeHeartbeatRoute
   '/api/public/tally-bridge/jobs': typeof ApiPublicTallyBridgeJobsRoute
+  '/api/public/tally-bridge/master-sync': typeof ApiPublicTallyBridgeMasterSyncRoute
   '/api/public/tally-bridge/result': typeof ApiPublicTallyBridgeResultRoute
 }
 export interface FileRoutesById {
@@ -221,6 +230,7 @@ export interface FileRoutesById {
   '/api/public/tally-bridge/config': typeof ApiPublicTallyBridgeConfigRoute
   '/api/public/tally-bridge/heartbeat': typeof ApiPublicTallyBridgeHeartbeatRoute
   '/api/public/tally-bridge/jobs': typeof ApiPublicTallyBridgeJobsRoute
+  '/api/public/tally-bridge/master-sync': typeof ApiPublicTallyBridgeMasterSyncRoute
   '/api/public/tally-bridge/result': typeof ApiPublicTallyBridgeResultRoute
 }
 export interface FileRouteTypes {
@@ -246,6 +256,7 @@ export interface FileRouteTypes {
     | '/api/public/tally-bridge/config'
     | '/api/public/tally-bridge/heartbeat'
     | '/api/public/tally-bridge/jobs'
+    | '/api/public/tally-bridge/master-sync'
     | '/api/public/tally-bridge/result'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -269,6 +280,7 @@ export interface FileRouteTypes {
     | '/api/public/tally-bridge/config'
     | '/api/public/tally-bridge/heartbeat'
     | '/api/public/tally-bridge/jobs'
+    | '/api/public/tally-bridge/master-sync'
     | '/api/public/tally-bridge/result'
   id:
     | '__root__'
@@ -293,6 +305,7 @@ export interface FileRouteTypes {
     | '/api/public/tally-bridge/config'
     | '/api/public/tally-bridge/heartbeat'
     | '/api/public/tally-bridge/jobs'
+    | '/api/public/tally-bridge/master-sync'
     | '/api/public/tally-bridge/result'
   fileRoutesById: FileRoutesById
 }
@@ -306,6 +319,7 @@ export interface RootRouteChildren {
   ApiPublicTallyBridgeConfigRoute: typeof ApiPublicTallyBridgeConfigRoute
   ApiPublicTallyBridgeHeartbeatRoute: typeof ApiPublicTallyBridgeHeartbeatRoute
   ApiPublicTallyBridgeJobsRoute: typeof ApiPublicTallyBridgeJobsRoute
+  ApiPublicTallyBridgeMasterSyncRoute: typeof ApiPublicTallyBridgeMasterSyncRoute
   ApiPublicTallyBridgeResultRoute: typeof ApiPublicTallyBridgeResultRoute
 }
 
@@ -458,6 +472,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicTallyBridgeJobsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/tally-bridge/master-sync': {
+      id: '/api/public/tally-bridge/master-sync'
+      path: '/api/public/tally-bridge/master-sync'
+      fullPath: '/api/public/tally-bridge/master-sync'
+      preLoaderRoute: typeof ApiPublicTallyBridgeMasterSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/tally-bridge/result': {
       id: '/api/public/tally-bridge/result'
       path: '/api/public/tally-bridge/result'
@@ -511,6 +532,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicTallyBridgeConfigRoute: ApiPublicTallyBridgeConfigRoute,
   ApiPublicTallyBridgeHeartbeatRoute: ApiPublicTallyBridgeHeartbeatRoute,
   ApiPublicTallyBridgeJobsRoute: ApiPublicTallyBridgeJobsRoute,
+  ApiPublicTallyBridgeMasterSyncRoute: ApiPublicTallyBridgeMasterSyncRoute,
   ApiPublicTallyBridgeResultRoute: ApiPublicTallyBridgeResultRoute,
 }
 export const routeTree = rootRouteImport

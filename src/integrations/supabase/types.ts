@@ -806,12 +806,14 @@ export type Database = {
           },
         ]
       }
-      tally_ledgers: {
+      tally_godowns: {
         Row: {
+          alter_id: number | null
           company_id: string
           created_at: string
-          gstin: string | null
           id: string
+          is_active: boolean
+          last_seen_sync_id: string | null
           name: string
           parent_group: string | null
           synced_at: string | null
@@ -820,10 +822,12 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          alter_id?: number | null
           company_id: string
           created_at?: string
-          gstin?: string | null
           id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
           name: string
           parent_group?: string | null
           synced_at?: string | null
@@ -831,10 +835,117 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          alter_id?: number | null
+          company_id?: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
+          name?: string
+          parent_group?: string | null
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_godowns_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tally_ledger_groups: {
+        Row: {
+          alter_id: number | null
+          company_id: string
+          created_at: string
+          id: string
+          is_active: boolean
+          last_seen_sync_id: string | null
+          name: string
+          parent_group: string | null
+          synced_at: string | null
+          tally_guid: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          alter_id?: number | null
+          company_id: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
+          name: string
+          parent_group?: string | null
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Update: {
+          alter_id?: number | null
+          company_id?: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
+          name?: string
+          parent_group?: string | null
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_ledger_groups_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tally_ledgers: {
+        Row: {
+          alter_id: number | null
+          company_id: string
+          created_at: string
+          gstin: string | null
+          id: string
+          is_active: boolean
+          last_seen_sync_id: string | null
+          name: string
+          parent_group: string | null
+          synced_at: string | null
+          tally_guid: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          alter_id?: number | null
+          company_id: string
+          created_at?: string
+          gstin?: string | null
+          id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
+          name: string
+          parent_group?: string | null
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Update: {
+          alter_id?: number | null
           company_id?: string
           created_at?: string
           gstin?: string | null
           id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
           name?: string
           parent_group?: string | null
           synced_at?: string | null
@@ -851,6 +962,76 @@ export type Database = {
           },
         ]
       }
+      tally_master_sync_runs: {
+        Row: {
+          bridge_id: string | null
+          company_id: string
+          completed_at: string | null
+          counts: NonNullable<Json>
+          created_at: string
+          error_message: string | null
+          id: string
+          max_alter_id: number | null
+          requested_by: string | null
+          since_alter_id: number
+          source_company: string | null
+          started_at: string | null
+          status: string
+          sync_mode: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          bridge_id?: string | null
+          company_id: string
+          completed_at?: string | null
+          counts?: NonNullable<Json>
+          created_at?: string
+          error_message?: string | null
+          id?: string
+          max_alter_id?: number | null
+          requested_by?: string | null
+          since_alter_id?: number
+          source_company?: string | null
+          started_at?: string | null
+          status?: string
+          sync_mode?: string
+          updated_at?: string
+        }
+        Update: {
+          bridge_id?: string | null
+          company_id?: string
+          completed_at?: string | null
+          counts?: NonNullable<Json>
+          created_at?: string
+          error_message?: string | null
+          id?: string
+          max_alter_id?: number | null
+          requested_by?: string | null
+          since_alter_id?: number
+          source_company?: string | null
+          started_at?: string | null
+          status?: string
+          sync_mode?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_master_sync_runs_bridge_id_fkey"
+            columns: ["bridge_id"]
+            isOneToOne: false
+            referencedRelation: "tally_bridges"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tally_master_sync_runs_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tally_settings: {
         Row: {
           bridge_last_seen_at: string | null
@@ -858,7 +1039,11 @@ export type Database = {
           connection_mode: string
           created_at: string
           last_sync_at: string | null
+          master_full_sync_at: string | null
+          master_last_alter_id: number
+          master_last_sync_at: string | null
           port: number
+          tally_companies: NonNullable<Json>
           tally_company_name: string | null
           tally_version: string | null
           updated_at: string
@@ -870,7 +1055,11 @@ export type Database = {
           connection_mode?: string
           created_at?: string
           last_sync_at?: string | null
+          master_full_sync_at?: string | null
+          master_last_alter_id?: number
+          master_last_sync_at?: string | null
           port?: number
+          tally_companies?: NonNullable<Json>
           tally_company_name?: string | null
           tally_version?: string | null
           updated_at?: string
@@ -881,7 +1070,11 @@ export type Database = {
           connection_mode?: string
           created_at?: string
           last_sync_at?: string | null
+          master_full_sync_at?: string | null
+          master_last_alter_id?: number
+          master_last_sync_at?: string | null
           port?: number
+          tally_companies?: NonNullable<Json>
           tally_company_name?: string | null
           tally_version?: string | null
           updated_at?: string
@@ -896,14 +1089,14 @@ export type Database = {
           },
         ]
       }
-      tally_stock_items: {
+      tally_stock_groups: {
         Row: {
-          base_unit: string | null
+          alter_id: number | null
           company_id: string
           created_at: string
-          gst_rate: number | null
-          hsn_code: string | null
           id: string
+          is_active: boolean
+          last_seen_sync_id: string | null
           name: string
           parent_group: string | null
           synced_at: string | null
@@ -912,12 +1105,12 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          base_unit?: string | null
+          alter_id?: number | null
           company_id: string
           created_at?: string
-          gst_rate?: number | null
-          hsn_code?: string | null
           id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
           name: string
           parent_group?: string | null
           synced_at?: string | null
@@ -925,12 +1118,75 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          base_unit?: string | null
+          alter_id?: number | null
           company_id?: string
           created_at?: string
+          id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
+          name?: string
+          parent_group?: string | null
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_stock_groups_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tally_stock_items: {
+        Row: {
+          alter_id: number | null
+          base_unit: string | null
+          company_id: string
+          created_at: string
+          description: string | null
+          gst_rate: number | null
+          hsn_code: string | null
+          id: string
+          is_active: boolean
+          last_seen_sync_id: string | null
+          name: string
+          parent_group: string | null
+          synced_at: string | null
+          tally_guid: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          alter_id?: number | null
+          base_unit?: string | null
+          company_id: string
+          created_at?: string
+          description?: string | null
           gst_rate?: number | null
           hsn_code?: string | null
           id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
+          name: string
+          parent_group?: string | null
+          synced_at?: string | null
+          tally_guid?: string | null
+          updated_at?: string
+        }
+        Update: {
+          alter_id?: number | null
+          base_unit?: string | null
+          company_id?: string
+          created_at?: string
+          description?: string | null
+          gst_rate?: number | null
+          hsn_code?: string | null
+          id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
           name?: string
           parent_group?: string | null
           synced_at?: string | null
@@ -1020,11 +1276,14 @@ export type Database = {
       }
       tally_units: {
         Row: {
+          alter_id: number | null
           company_id: string
           created_at: string
           decimal_places: number
           formal_name: string | null
           id: string
+          is_active: boolean
+          last_seen_sync_id: string | null
           symbol: string
           synced_at: string | null
           tally_guid: string | null
@@ -1032,22 +1291,28 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          alter_id?: number | null
           company_id: string
           created_at?: string
           decimal_places?: number
           formal_name?: string | null
           id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
           symbol: string
           synced_at?: string | null
           tally_guid?: string | null
           updated_at?: string
         }
         Update: {
+          alter_id?: number | null
           company_id?: string
           created_at?: string
           decimal_places?: number
           formal_name?: string | null
           id?: string
+          is_active?: boolean
+          last_seen_sync_id?: string | null
           symbol?: string
           synced_at?: string | null
           tally_guid?: string | null
@@ -1121,6 +1386,10 @@ export type Database = {
         Returns: string
       }
       current_company_id: { Args: Record<PropertyKey, never>; Returns: string }
+      finalize_tally_master_sync: {
+        Args: { _company: string; _max_alter_id: number; _sync_id: string }
+        Returns: undefined
+      }
       has_company_role: {
         Args: {
           _company: string
@@ -1131,6 +1400,19 @@ export type Database = {
       resolve_tally_sync_master: {
         Args: { _purchase: string; _resolution: Json }
         Returns: boolean
+      }
+      switch_tally_master_company: {
+        Args: { _company_id: string; _company_name: string; _user_id: string }
+        Returns: boolean
+      }
+      upsert_tally_master_batch: {
+        Args: {
+          _company: string
+          _master_type: string
+          _rows: Json
+          _sync_id: string
+        }
+        Returns: number
       }
     }
     Enums: {

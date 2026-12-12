@@ -15,6 +15,8 @@ import { CreateProductDialog, ProductPicker, type ProductOpt } from "./product-p
 import { LOW_CONFIDENCE, TOLERANCE, calculate } from "@/lib/invoice-checks";
 import { formatINR } from "@/lib/company";
 import { cn } from "@/lib/utils";
+import { rankTallyMasterMatches } from "@/lib/tally/master-matching";
+import { TallyMasterPicker, type TallyMasterPickerOption } from "@/components/tally/tally-master-picker";
 
 type Field = { value: string | number | null; confidence: number };
 export type TaxType = "CGST_SGST" | "IGST" | "NONE" | "UNKNOWN";
@@ -22,10 +24,10 @@ export type Row = {
   key: string; id?: string | undefined; product_id: string | null; product_name: string | null; raw_product_name: string | null;
   hsn: string | null; unit: string | null; quantity: number; free_quantity: number; rate: number; discount_amount: number; discount_percent: number;
   gst_percent: number; cgst_amount: number; sgst_amount: number; igst_amount: number; cess_amount: number; taxable_amount: number; total_amount: number;
-  conf: Record<string, number>; match_status: string | null;
+  conf: Record<string, number>; match_status: string | null; tally_stock_item_name: string | null; previous_tally_stock_item_name: string | null;
 };
 export type Totals = Record<"subtotal" | "discount" | "taxable_amount" | "cgst" | "sgst" | "igst" | "cess" | "round_off" | "grand_total", number>;
-export type Header = { supplier_id: string | null; invoice_number: string; invoice_date: string; due_date: string; tax_type: TaxType };
+export type Header = { supplier_id: string | null; tally_ledger_name: string | null; stale_tally_ledger_name: string | null; invoice_number: string; invoice_date: string; due_date: string; tax_type: TaxType };
 export type EditorInit = { companyId: string; purchaseId: string; header: Header; rows: Row[]; totals: Totals; headerConf: Record<string, number>; extracted: { supplier_name: string | null; gstin: string | null }; supplierHint: { supplier_id: string | null; name: string | null; method: string } | null };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -42,13 +44,19 @@ function Verify({ show }: { show: boolean }) {
   return show ? <span className="ml-1 inline-flex items-center gap-0.5 whitespace-nowrap rounded bg-destructive/10 px-1 text-[10px] font-medium text-destructive"><AlertTriangle className="h-3 w-3" />Verify</span> : null;
 }
 
-export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCreated, onProductCreated }: {
-  init: EditorInit; suppliers: { id: string; name: string; gstin: string | null }[]; products: ProductOpt[];
+export function VerifyEditor({ init, suppliers, products, tallyStockItems, tallyLedgers, onSaved, onSupplierCreated, onProductCreated }: {
+  init: EditorInit; suppliers: { id: string; name: string; gstin: string | null; tally_ledger_name: string | null }[]; products: ProductOpt[];
+  tallyStockItems: TallyMasterPickerOption[]; tallyLedgers: TallyMasterPickerOption[];
   onSaved: () => void; onSupplierCreated: () => Promise<unknown>; onProductCreated: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
   const [h, setH] = useState(init.header);
-  const [rows, setRows] = useState(() => init.rows.map((r) => (r.total_amount === 0 && r.quantity * r.rate > 0 ? recalc(r, init.header.tax_type) : r)));
+  const [rows, setRows] = useState(() => init.rows.map((r) => {
+    const saved = tallyStockItems.find((master) => master.name === r.tally_stock_item_name)?.name ?? null;
+    const exact = rankTallyMasterMatches(r.raw_product_name ?? r.product_name, tallyStockItems).exact?.name ?? null;
+    const initialized = { ...r, tally_stock_item_name: saved ?? exact };
+    return initialized.total_amount === 0 && initialized.quantity * initialized.rate > 0 ? recalc(initialized, init.header.tax_type) : initialized;
+  }));
   const [totals, setTotals] = useState(init.totals);
   const [removed, setRemoved] = useState<string[]>([]);
   const [touched, setTouched] = useState<Set<string>>(new Set());
@@ -90,6 +98,12 @@ export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCre
       ...totals, status: "PENDING_REVIEW",
     }).eq("id", init.purchaseId);
     if (upd.error) throw upd.error;
+    const selectedSupplier = suppliers.find((supplier) => supplier.id === h.supplier_id);
+    if (selectedSupplier && selectedSupplier.tally_ledger_name !== h.tally_ledger_name) {
+      const { error } = await supabase.from("suppliers").update({ tally_ledger_name: h.tally_ledger_name })
+        .eq("id", selectedSupplier.id).eq("company_id", init.companyId);
+      if (error) throw error;
+    }
     if (removed.length) {
       const d = await supabase.from("purchase_items").delete().in("id", removed);
       if (d.error) throw d.error;
@@ -104,6 +118,15 @@ export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCre
       const res = r.id ? await supabase.from("purchase_items").update(rec).eq("id", r.id) : await supabase.from("purchase_items").insert(rec).select("id").single();
       if (res.error) throw res.error;
       if (!r.id && "data" in res && res.data) r.id = (res.data as { id: string }).id;
+    }
+    const productMappings = new Map(rows.flatMap((row) => row.product_id ? [[row.product_id, row.tally_stock_item_name] as const] : []));
+    for (const [productId, tallyName] of productMappings) {
+      const product = products.find((candidate) => candidate.id === productId);
+      if (product && product.tally_stock_item_name !== tallyName) {
+        const { error } = await supabase.from("products").update({ tally_stock_item_name: tallyName })
+          .eq("id", productId).eq("company_id", init.companyId);
+        if (error) throw error;
+      }
     }
     if (dirty) await supabase.from("audit_logs").insert({ company_id: init.companyId, action: "PURCHASE_EDITED", entity_type: "purchase", entity_id: init.purchaseId, metadata: { items: rows.length, removed: removed.length } });
     setRemoved([]); setDirty(false);
@@ -153,7 +176,14 @@ export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCre
         <div className="sm:col-span-2">
           <Label className="flex items-center">Supplier <Verify show={lowH("supplier_name") && !h.supplier_id} /></Label>
           <div className="mt-1 flex gap-2">
-            <Select value={h.supplier_id ?? ""} onValueChange={(v) => { setH({ ...h, supplier_id: v }); setDirty(true); }}>
+            <Select value={h.supplier_id ?? ""} onValueChange={(v) => {
+              const nextSupplier = suppliers.find((supplier) => supplier.id === v);
+              const stored = nextSupplier?.tally_ledger_name ?? null;
+              const activeStored = tallyLedgers.find((master) => master.name === stored)?.name ?? null;
+              const exact = rankTallyMasterMatches(stored ?? nextSupplier?.name ?? init.extracted.supplier_name, tallyLedgers).exact?.name ?? null;
+              setH({ ...h, supplier_id: v, tally_ledger_name: activeStored ?? exact, stale_tally_ledger_name: stored && !activeStored ? stored : null });
+              setDirty(true);
+            }}>
               <SelectTrigger className="flex-1"><SelectValue placeholder="Select supplier" /></SelectTrigger>
               <SelectContent>{suppliers.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}{s.gstin ? ` · ${s.gstin}` : ""}</SelectItem>)}</SelectContent>
             </Select>
@@ -165,6 +195,20 @@ export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCre
               <> · Suggested: <button type="button" className="text-primary underline" onClick={() => { setH({ ...h, supplier_id: init.supplierHint!.supplier_id }); setDirty(true); }}>{init.supplierHint.name}</button></>
             )}
           </p>
+          <div className="mt-2 space-y-1">
+            <Label className="text-xs">Tally Ledger</Label>
+            <TallyMasterPicker options={tallyLedgers} selectedName={h.tally_ledger_name} placeholder="Select Tally Ledger" searchPlaceholder="Search Tally Ledgers…" onSelect={(name) => { setH({ ...h, tally_ledger_name: name, stale_tally_ledger_name: null }); setDirty(true); }} />
+            {h.stale_tally_ledger_name && <p className="text-xs text-destructive">Previous mapping “{h.stale_tally_ledger_name}” is no longer active in Tally. Choose a current Ledger.</p>}
+            {(() => {
+              const source = suppliers.find((supplier) => supplier.id === h.supplier_id)?.name ?? init.extracted.supplier_name;
+              const suggestion = rankTallyMasterMatches(source, tallyLedgers, 1).suggestions[0];
+              return suggestion && suggestion.master.name !== h.tally_ledger_name ? (
+                <Button type="button" variant="ghost" size="sm" className="h-auto whitespace-normal px-0 py-1 text-left text-xs text-primary" onClick={() => { setH({ ...h, tally_ledger_name: suggestion.master.name, stale_tally_ledger_name: null }); setDirty(true); }}>
+                  Use suggestion: {suggestion.master.name} · {Math.round(suggestion.score * 100)}%
+                </Button>
+              ) : null;
+            })()}
+          </div>
         </div>
         <div>
           <Label className="flex items-center">GSTIN <Verify show={lowH("supplier_gstin")} /></Label>
@@ -195,7 +239,7 @@ export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCre
       <section className="rounded-lg border bg-card">
         <div className="flex items-center justify-between border-b p-3">
           <h2 className="font-semibold">Items</h2>
-          <Button type="button" size="sm" variant="outline" onClick={() => { setDirty(true); setRows((rs) => [...rs, recalc({ key: newKey(), product_id: null, product_name: null, raw_product_name: null, hsn: null, unit: null, quantity: 1, free_quantity: 0, rate: 0, discount_amount: 0, discount_percent: 0, gst_percent: 0, cgst_amount: 0, sgst_amount: 0, igst_amount: 0, cess_amount: 0, taxable_amount: 0, total_amount: 0, conf: {}, match_status: null }, h.tax_type)]); }}>
+          <Button type="button" size="sm" variant="outline" onClick={() => { setDirty(true); setRows((rs) => [...rs, recalc({ key: newKey(), product_id: null, product_name: null, raw_product_name: null, hsn: null, unit: null, quantity: 1, free_quantity: 0, rate: 0, discount_amount: 0, discount_percent: 0, gst_percent: 0, cgst_amount: 0, sgst_amount: 0, igst_amount: 0, cess_amount: 0, taxable_amount: 0, total_amount: 0, conf: {}, match_status: null, tally_stock_item_name: null, previous_tally_stock_item_name: null }, h.tax_type)]); }}>
             <Plus className="h-4 w-4" /> Add Item
           </Button>
         </div>
@@ -216,17 +260,35 @@ export function VerifyEditor({ init, suppliers, products, onSaved, onSupplierCre
                         <div className="font-medium">{r.product_name}{r.match_status === "NEEDS_VERIFICATION" && <span className="ml-1 text-xs font-normal text-destructive">Product match requires verification.</span>}</div>
                       ) : <div className="text-sm text-destructive">No product selected</div>}
                       <div className="mt-1 flex flex-wrap gap-1">
-                        <ProductPicker products={products} label={r.product_id ? "Replace" : "Match"} initialSearch={r.raw_product_name ?? ""} onPick={(p) => setRow(r.key, { product_id: p.id, product_name: p.name, unit: r.unit ?? p.unit, match_status: "MATCHED" }, "raw_product_name", false)} />
+                        <ProductPicker products={products} label={r.product_id ? "Replace" : "Match"} initialSearch={r.raw_product_name ?? ""} onPick={(p) => {
+                          const existing = tallyStockItems.find((master) => master.name === p.tally_stock_item_name)?.name ?? null;
+                          const exact = rankTallyMasterMatches(r.raw_product_name ?? p.name, tallyStockItems).exact?.name ?? null;
+                          setRow(r.key, { product_id: p.id, product_name: p.name, unit: r.unit ?? p.unit, match_status: "MATCHED", tally_stock_item_name: existing ?? exact, previous_tally_stock_item_name: null }, "raw_product_name", false);
+                        }} />
                         <CreateProductDialog
                           initial={{ name: r.raw_product_name ?? "", unit: r.unit ?? "", hsn: r.hsn ?? "", gst_percent: r.gst_percent, purchase_rate: r.rate }}
                           onCreate={async (np) => {
                             const { data, error } = await supabase.from("products").insert({ company_id: init.companyId, name: np.name.trim(), unit: np.unit || null, hsn: np.hsn || null, gst_percent: np.gst_percent, purchase_rate: np.purchase_rate }).select("id, name").single();
                             if (error) { toast.error(error.message); throw error; }
                             await onProductCreated();
-                            setRow(r.key, { product_id: data.id, product_name: data.name, match_status: "MATCHED" }, "raw_product_name", false);
+                            const exact = rankTallyMasterMatches(np.name, tallyStockItems).exact?.name ?? null;
+                            setRow(r.key, { product_id: data.id, product_name: data.name, match_status: "MATCHED", tally_stock_item_name: exact, previous_tally_stock_item_name: null }, "raw_product_name", false);
                             toast.success("Product created.");
                           }}
                         />
+                      </div>
+                      <div className="mt-2 space-y-1">
+                        <Label className="text-xs">Tally Stock Item</Label>
+                        <TallyMasterPicker options={tallyStockItems} selectedName={r.tally_stock_item_name} placeholder="Select Tally Stock Item" searchPlaceholder="Search Tally Stock Items…" onSelect={(name) => setRow(r.key, { tally_stock_item_name: name, previous_tally_stock_item_name: null }, "tally_stock_item_name", false)} />
+                        {r.previous_tally_stock_item_name && <p className="text-xs text-destructive">Previous mapping “{r.previous_tally_stock_item_name}” is no longer active in Tally. Choose a current Stock Item.</p>}
+                        {(() => {
+                          const match = rankTallyMasterMatches(r.raw_product_name ?? r.product_name, tallyStockItems, 1).suggestions[0];
+                          return match && match.master.name !== r.tally_stock_item_name ? (
+                            <Button type="button" variant="ghost" size="sm" className="h-auto whitespace-normal px-0 py-1 text-left text-xs text-primary" onClick={() => setRow(r.key, { tally_stock_item_name: match.master.name, previous_tally_stock_item_name: null }, "tally_stock_item_name", false)}>
+                              Use suggestion: {match.master.name} · {Math.round(match.score * 100)}%
+                            </Button>
+                          ) : null;
+                        })()}
                       </div>
                     </TableCell>
                     <TableCell>{num(r.quantity, (n) => setRow(r.key, { quantity: n }, "quantity"))}<Verify show={lowR(r, "quantity")} /></TableCell>

@@ -18,6 +18,7 @@ import { processPurchaseInvoice } from "@/lib/invoice-processing.functions";
 import { formatINR, useMembership } from "@/lib/company";
 import { APP_NAME } from "@/lib/app-config";
 import { MasterResolutionPanel, type MasterResolution } from "@/components/tally/master-resolution";
+import { rankTallyMasterMatches } from "@/lib/tally/master-matching";
 
 export const Route = createFileRoute("/_authenticated/purchases/$purchaseId")({
   head: () => ({
@@ -81,7 +82,7 @@ function PurchaseDetail() {
     queryFn: async () => {
       const [inv, items, files, moves, audit, log, tallyQueue] = await Promise.all([
         supabase.from("purchase_invoices").select("*, suppliers(name, gstin, address, state, phone)").eq("id", purchaseId).single(),
-        supabase.from("purchase_items").select("*, products(name, unit, hsn, gst_percent)").eq("purchase_id", purchaseId).order("line_number"),
+        supabase.from("purchase_items").select("*, products(name, unit, hsn, gst_percent, tally_stock_item_name)").eq("purchase_id", purchaseId).order("line_number"),
         supabase.from("purchase_invoice_files").select("storage_path, mime_type, file_name, page_number").eq("purchase_id", purchaseId).order("page_number"),
         supabase.from("stock_movements").select("id, movement_type, quantity, balance_before, balance_after, created_at, products(name)").eq("purchase_id", purchaseId).order("created_at"),
         supabase.from("audit_logs").select("id, action, metadata, created_at, user_id").eq("entity_id", purchaseId).order("created_at", { ascending: false }),
@@ -99,8 +100,43 @@ function PurchaseDetail() {
       };
     },
   });
-  const suppliersQ = useQuery({ queryKey: ["supplier-options"], queryFn: async () => (await supabase.from("suppliers").select("id, name, gstin").eq("active", true).order("name")).data ?? [] });
-  const productsQ = useQuery({ queryKey: ["product-options"], queryFn: async () => (await supabase.from("products").select("id, name, sku, unit, current_stock").eq("active", true).order("name")).data ?? [] });
+  const companyId = m?.company?.id;
+  const suppliersQ = useQuery({
+    queryKey: ["supplier-options", companyId], enabled: !!companyId,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("suppliers").select("id, name, gstin, tally_ledger_name").eq("active", true).order("name");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const productsQ = useQuery({
+    queryKey: ["product-options", companyId], enabled: !!companyId,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("products").select("id, name, sku, unit, current_stock, tally_stock_item_name").eq("active", true).order("name");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const tallyStockItemsQ = useQuery({
+    queryKey: ["tally-stock-options", companyId], enabled: !!companyId,
+    queryFn: async () => {
+      if (!companyId) return [];
+      const { data, error } = await supabase.from("tally_stock_items").select("name, base_unit, parent_group, hsn_code, gst_rate")
+        .eq("company_id", companyId).eq("is_active", true).order("name").limit(1000);
+      if (error) throw error;
+      return (data ?? []).map((row) => ({ ...row, gst_rate: row.gst_rate == null ? null : Number(row.gst_rate) }));
+    },
+  });
+  const tallyLedgersQ = useQuery({
+    queryKey: ["tally-ledger-options", companyId], enabled: !!companyId,
+    queryFn: async () => {
+      if (!companyId) return [];
+      const { data, error } = await supabase.from("tally_ledgers").select("name, parent_group, gstin")
+        .eq("company_id", companyId).eq("is_active", true).order("name").limit(1000);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
 
   const refresh = () => { q.refetch(); qc.invalidateQueries({ queryKey: ["purchases"] }); qc.invalidateQueries({ queryKey: ["dashboard-stats"] }); };
 
@@ -130,11 +166,25 @@ function PurchaseDetail() {
   const sourceProduct = sourceItem?.products as { unit: string | null; hsn: string | null; gst_percent: number } | null;
   const supplierDetails = inv.suppliers as { name: string; gstin: string | null; address: string | null; state: string | null; phone: string | null } | null;
 
+  const savedLedgerName = suppliersQ.data?.find((row) => row.id === inv.supplier_id)?.tally_ledger_name ?? null;
+  const activeTallyLedger = tallyLedgersQ.data?.find((row) => row.name === savedLedgerName) ?? null;
+  const exactTallyLedger = rankTallyMasterMatches(
+    (ex?.ai?.["supplier_name"]?.value as string | null) ?? supplier?.name ?? null,
+    tallyLedgersQ.data ?? [],
+  ).exact;
   const init: EditorInit | null = m?.company ? {
     companyId: m.company.id, purchaseId,
-    header: { supplier_id: inv.supplier_id, invoice_number: inv.invoice_number ?? "", invoice_date: inv.invoice_date ?? "", due_date: inv.due_date ?? "", tax_type: ex?.ai?.tax_type ?? (Number(inv.igst) > 0 ? "IGST" : "CGST_SGST") },
+    header: {
+      supplier_id: inv.supplier_id,
+      tally_ledger_name: activeTallyLedger?.name ?? exactTallyLedger?.name ?? null,
+      stale_tally_ledger_name: savedLedgerName && !activeTallyLedger ? savedLedgerName : null,
+      invoice_number: inv.invoice_number ?? "", invoice_date: inv.invoice_date ?? "", due_date: inv.due_date ?? "",
+      tax_type: ex?.ai?.tax_type ?? (Number(inv.igst) > 0 ? "IGST" : "CGST_SGST"),
+    },
     rows: items.map((it): Row => ({
       key: it.id, id: it.id, product_id: it.product_id, product_name: (it.products as { name: string } | null)?.name ?? null, raw_product_name: it.raw_product_name,
+      tally_stock_item_name: (it.products as { tally_stock_item_name: string | null } | null)?.tally_stock_item_name ?? null,
+      previous_tally_stock_item_name: null,
       hsn: it.hsn, unit: it.unit, quantity: Number(it.quantity), free_quantity: Number(it.free_quantity), rate: Number(it.rate),
       discount_amount: Number(it.discount_amount) || (Number(it.discount_percent) ? Math.round(Number(it.quantity) * Number(it.rate) * Number(it.discount_percent)) / 100 : 0),
       discount_percent: Number(it.discount_percent), gst_percent: Number(it.gst_percent), cgst_amount: Number(it.cgst_amount), sgst_amount: Number(it.sgst_amount),
@@ -197,8 +247,9 @@ function PurchaseDetail() {
 
       <div className="grid gap-6 2xl:grid-cols-[1fr_320px]">
         <div className="min-w-0">
-          {!running && editable && init && suppliersQ.data && productsQ.data ? (
+          {!running && editable && init && suppliersQ.data && productsQ.data && tallyStockItemsQ.data && tallyLedgersQ.data ? (
             <VerifyEditor key={inv.updated_at} init={init} suppliers={suppliersQ.data} products={productsQ.data.map((p) => ({ ...p, current_stock: Number(p.current_stock) }))}
+              tallyStockItems={tallyStockItemsQ.data} tallyLedgers={tallyLedgersQ.data}
               onSaved={refresh} onSupplierCreated={() => suppliersQ.refetch()} onProductCreated={() => productsQ.refetch()} />
           ) : !editable ? (
             <div className="space-y-6">

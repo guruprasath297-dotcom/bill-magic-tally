@@ -79,7 +79,17 @@ test('extracts company count and company name from XML response', async () => {
   assert.equal(result.status, 'CONNECTED');
   assert.equal(result.companyCount, 1);
   assert.equal(result.company, 'THAMARAI TRADERS');
+  assert.deepEqual(result.companies, ['THAMARAI TRADERS']);
   assert.match(result.message, /Company detected: THAMARAI TRADERS/);
+});
+
+test('reports every Tally company for explicit company selection in PurchaseFlow', async () => {
+  const { result } = await runTallyCheck([
+    mockResponse(404, 'Not found'),
+    mockResponse(200, '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><TALLYMESSAGE><COMPANY NAME="THAMARAI TRADERS"><NAME>THAMARAI TRADERS</NAME></COMPANY><COMPANY NAME="BRANCH"><NAME>BRANCH</NAME></COMPANY></TALLYMESSAGE></DATA></BODY></ENVELOPE>'),
+  ]);
+
+  assert.deepEqual(result.companies, ['THAMARAI TRADERS', 'BRANCH']);
 });
 
 test('reports Tally LINEERROR text instead of a generic connection failure', async () => {

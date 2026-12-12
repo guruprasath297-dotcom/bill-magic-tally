@@ -35,6 +35,65 @@ export const testTallyConnection = createServerFn({ method: "POST" })
     return { ok: true as const, message: `Bridge "${b.name}" is online and Tally${b.tally_version ? ` (${b.tally_version})` : ""} is running${b.tally_company ? ` with company "${b.tally_company}"` : ""}.` };
   });
 
+/** Enqueues a company-scoped master refresh for its registered Windows Bridge. */
+export const requestTallyMasterSync = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const companyId = await requireManager(context.supabase, context.userId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: settings, error: settingsError } = await supabaseAdmin.from("tally_settings")
+      .select("tally_company_name, master_full_sync_at, master_last_alter_id")
+      .eq("company_id", companyId).maybeSingle();
+    if (settingsError) throw new Error("Could not read Tally settings.");
+    if (!settings) throw new Error("Save Tally settings and connect the Windows Bridge before syncing master data.");
+    const companyName = settings.tally_company_name?.trim();
+    if (!companyName) throw new Error("Start the Windows Bridge with TallyPrime open before syncing master data.");
+
+    const { data: active, error: activeError } = await supabaseAdmin.from("tally_master_sync_runs")
+      .select("id, status, sync_mode")
+      .eq("company_id", companyId).in("status", ["QUEUED", "RUNNING"]).maybeSingle();
+    if (activeError) throw new Error("Could not check the current Tally refresh.");
+    if (active) return { runId: active.id, status: active.status, syncMode: active.sync_mode };
+
+    const fullAt = settings.master_full_sync_at ? Date.parse(settings.master_full_sync_at) : 0;
+    const syncMode = !fullAt || Date.now() - fullAt >= 7 * 24 * 60 * 60 * 1000 ? "FULL" : "INCREMENTAL";
+    const { data: run, error } = await supabaseAdmin.from("tally_master_sync_runs").insert({
+      company_id: companyId,
+      requested_by: context.userId,
+      source_company: companyName,
+      sync_mode: syncMode,
+      status: "QUEUED",
+      since_alter_id: settings.master_last_alter_id,
+    }).select("id, status, sync_mode").maybeSingle();
+    if (error?.code === "23505") {
+      const { data: raced } = await supabaseAdmin.from("tally_master_sync_runs")
+        .select("id, status, sync_mode").eq("company_id", companyId).in("status", ["QUEUED", "RUNNING"]).maybeSingle();
+      if (raced) return { runId: raced.id, status: raced.status, syncMode: raced.sync_mode };
+    }
+    if (error || !run) throw new Error("Could not queue Tally master synchronization.");
+    await supabaseAdmin.from("audit_logs").insert({
+      company_id: companyId, user_id: context.userId, action: "TALLY_MASTER_SYNC_REQUESTED",
+      entity_type: "tally_master_sync", entity_id: run.id, metadata: { sync_mode: syncMode, company: companyName },
+    });
+    return { runId: run.id, status: run.status, syncMode: run.sync_mode };
+  });
+
+/** Changes the Tally source only when no sync or unsynced purchase can be redirected. */
+export const selectTallyCompany = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({ companyName: z.string().trim().min(1).max(200) }).parse(d))
+  .handler(async ({ data, context }) => {
+    const companyId = await requireManager(context.supabase, context.userId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: switched, error } = await supabaseAdmin.rpc("switch_tally_master_company", {
+      _company_id: companyId,
+      _user_id: context.userId,
+      _company_name: data.companyName,
+    });
+    if (error || !switched) throw new Error(error?.message ?? "Could not change the selected Tally company.");
+    return { companyName: data.companyName };
+  });
+
 /** Creates a bridge and returns its token ONCE. Only the hash is stored. */
 export const registerTallyBridge = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -62,6 +121,8 @@ export const revokeTallyBridge = createServerFn({ method: "POST" })
       .eq("id", data.bridgeId).eq("company_id", companyId).is("revoked_at", null).select("id").maybeSingle();
     if (!row) throw new Error("Bridge not found.");
     await supabaseAdmin.from("tally_sync_queue").update({ status: "READY", bridge_id: null, locked_at: null }).eq("bridge_id", data.bridgeId).eq("status", "SYNCING");
+    await supabaseAdmin.from("tally_master_sync_runs").update({ status: "FAILED", completed_at: new Date().toISOString(), error_message: "The Windows Bridge was revoked during master synchronization." })
+      .eq("bridge_id", data.bridgeId).eq("company_id", companyId).eq("status", "RUNNING");
     await supabaseAdmin.from("audit_logs").insert({ company_id: companyId, user_id: context.userId, action: "TALLY_BRIDGE_REVOKED", entity_type: "tally_bridge", entity_id: data.bridgeId, metadata: {} });
     return { ok: true };
   });

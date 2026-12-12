@@ -1,0 +1,1 @@
+ALTER TABLE public.tally_settings ADD COLUMN IF NOT EXISTS tally_companies jsonb NOT NULL DEFAULT '[]'::jsonb;

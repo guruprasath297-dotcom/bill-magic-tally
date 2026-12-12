@@ -43,6 +43,7 @@ const HeartbeatSchema = z.object({
   bridge_version: z.string().max(40).optional(),
   tally_running: z.boolean(),
   tally_company: z.string().max(200).nullable().optional(),
+  tally_companies: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
   tally_version: z.string().max(80).nullable().optional(),
   error: z.string().max(1000).nullable().optional(),
 });
@@ -107,9 +108,13 @@ export async function handleHeartbeat(request: Request) {
     status, last_heartbeat_at: now, tally_running: d.tally_running, tally_company: d.tally_company ?? null,
     tally_version: d.tally_version ?? null, computer_name: d.computer_name ?? null, bridge_version: d.bridge_version ?? null, last_error: d.error ?? null,
   }).eq("id", b.id);
+  const { data: previousSettings } = await sb.from("tally_settings").select("tally_company_name")
+    .eq("company_id", b.company_id).maybeSingle();
   await sb.from("tally_settings").upsert({
     company_id: b.company_id, bridge_last_seen_at: now,
-    ...(d.tally_version ? { tally_version: d.tally_version } : {}), ...(d.tally_company ? { tally_company_name: d.tally_company } : {}),
+    ...(d.tally_version ? { tally_version: d.tally_version } : {}),
+    ...(!previousSettings?.tally_company_name && d.tally_company ? { tally_company_name: d.tally_company } : {}),
+    ...(d.tally_companies ? { tally_companies: d.tally_companies } : {}),
   });
   return json({ ok: true, status });
 }

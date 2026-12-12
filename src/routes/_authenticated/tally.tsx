@@ -17,6 +17,7 @@ import { useMembership } from "@/lib/company";
 import { APP_NAME } from "@/lib/app-config";
 import { retryTallySync, testTallyConnection } from "@/lib/tally.functions";
 import { BridgePanel } from "@/components/tally/bridge-panel";
+import { TallyMasterDataPanel } from "@/components/tally/tally-master-data-panel";
 import { tallyLabel } from "@/lib/tally-status";
 
 export const Route = createFileRoute("/_authenticated/tally")({
@@ -126,6 +127,8 @@ function TallyPage() {
       </div>
 
       {companyId && <BridgePanel companyId={companyId} canEdit={canEdit} />}
+
+      {companyId && <TallyMasterDataPanel companyId={companyId} canEdit={canEdit} />}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>

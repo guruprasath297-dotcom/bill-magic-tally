@@ -1,16 +1,18 @@
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, processPurchaseWithStockRecovery, makeResult, newRequestId } = require('./core.cjs');
+const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, processPurchaseWithStockRecovery, synchronizeTallyMasters, makeResult, newRequestId } = require('./core.cjs');
 
-const BRIDGE_VERSION = '1.0.8';
+const BRIDGE_VERSION = '1.0.9';
 const HEARTBEAT_MS = 45_000;
 const POLL_MS = 7_000;
+const MASTER_SYNC_POLL_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 20_000;
 let mainWindow;
 let running = false;
 let abortController;
 let lastHeartbeatAt = 0;
+let lastMasterSyncPollAt = 0;
 let savedConfig = null;
 let tray = null;
 let isQuitting = false;
@@ -73,7 +75,7 @@ async function apiRequest(config, route, init = {}) {
 async function sendHeartbeat(config, tally) {
   await apiRequest(config, '/api/public/tally-bridge/heartbeat', {
     method: 'POST',
-    body: JSON.stringify({ computer_name: require('node:os').hostname().slice(0, 120), bridge_version: BRIDGE_VERSION, tally_running: tally.running, tally_company: tally.company, tally_version: tally.version, ...(tally.error ? { error: tally.error } : {}) }),
+    body: JSON.stringify({ computer_name: require('node:os').hostname().slice(0, 120), bridge_version: BRIDGE_VERSION, tally_running: tally.running, tally_company: tally.company, ...(Array.isArray(tally.companies) ? { tally_companies: tally.companies } : {}), tally_version: tally.version, ...(tally.error ? { error: tally.error } : {}) }),
   });
   lastHeartbeatAt = Date.now();
   sendEvent('heartbeat', tally.message || (tally.running ? 'TallyPrime connected successfully.' : 'TallyPrime connection failed.'), {
@@ -142,6 +144,28 @@ async function processJob(config, job) {
   await postJobResult(config, result);
 }
 
+async function processMasterSync(config, job) {
+  try {
+    sendEvent('info', `Synchronizing Tally masters for ${job.company}.`);
+    const result = await synchronizeTallyMasters(
+      job,
+      globalThis.fetch,
+      (event) => apiRequest(config, '/api/public/tally-bridge/master-sync', { method: 'POST', body: JSON.stringify(event) }),
+      (message) => sendEvent('info', message),
+    );
+    const total = Object.values(result.counts).reduce((sum, count) => sum + count, 0);
+    sendEvent('success', `Tally master refresh completed for ${job.company}: ${total} records checked.`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Tally master synchronization failed.';
+    try {
+      await apiRequest(config, '/api/public/tally-bridge/master-sync', {
+        method: 'POST', body: JSON.stringify({ event: 'failed', run_id: job.id, message: message.slice(0, 2000) }),
+      });
+    } catch { /* The durable run will be recoverable after its Bridge lease expires. */ }
+    sendEvent('failure', `Tally master refresh failed: ${message.slice(0, 300)}`);
+  }
+}
+
 async function tick(config) {
   if (Date.now() - lastHeartbeatAt >= HEARTBEAT_MS) {
     sendEvent('info', 'Checking PurchaseFlow connection.');
@@ -156,7 +180,14 @@ async function tick(config) {
   if (await deliverPending(config)) return;
   const { jobs = [] } = await apiRequest(config, '/api/public/tally-bridge/jobs?limit=1', { method: 'GET' });
   const job = jobs[0];
-  if (job) await processJob(config, job);
+  if (job) {
+    await processJob(config, job);
+  }
+  if (Date.now() - lastMasterSyncPollAt >= MASTER_SYNC_POLL_MS) {
+    lastMasterSyncPollAt = Date.now();
+    const { job: masterJob } = await apiRequest(config, '/api/public/tally-bridge/master-sync', { method: 'GET' });
+    if (masterJob) await processMasterSync(config, masterJob);
+  }
 }
 
 async function runLoop() {
@@ -235,6 +266,7 @@ async function stopBridge() {
   running = false;
   if (abortController) abortController.abort();
   lastHeartbeatAt = 0;
+  lastMasterSyncPollAt = 0;
   refreshTrayMenu();
   return { running: false };
 }
