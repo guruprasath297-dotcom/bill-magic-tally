@@ -36,6 +36,8 @@ export const ACTION_LABEL: Record<string, string> = {
   TALLY_SYNC_STARTED: "Tally Sync Started",
   TALLY_SYNCED: "Tally Sync Success",
   TALLY_SYNC_FAILED: "Tally Sync Failed",
+  TALLY_IMPORT_DIAGNOSED: "Tally Import Details",
+  TALLY_RETRY_CONFIRMED_ABSENT: "Tally Retry After Register Check",
   PURCHASE_CANCELLED: "Purchase Cancelled",
   TALLY_BRIDGE_REGISTERED: "Tally Bridge Registered",
   TALLY_BRIDGE_REVOKED: "Tally Bridge Revoked",
@@ -46,9 +48,44 @@ const ALL = "__all";
 function details(meta: unknown) {
   if (!meta || typeof meta !== "object") return "";
   return Object.entries(meta as Record<string, unknown>)
-    .filter(([, v]) => v !== null && v !== "" && v !== undefined)
+    .filter(([key, value]) => !["raw_tally_response", "request_inspection", "tally_import_summary", "diagnostic"].includes(key) && value !== null && value !== "" && value !== undefined)
     .map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
     .join(" · ");
+}
+
+function metadataObject(meta: unknown, key: string): Record<string, unknown> | null {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
+  const value = (meta as Record<string, unknown>)[key];
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function metadataString(meta: unknown, key: string) {
+  const value = meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>)[key] : null;
+  return typeof value === "string" ? value : null;
+}
+
+function rawTallyResponse(meta: unknown) {
+  return metadataString(meta, "raw_tally_response");
+}
+
+function tallySummaryText(meta: unknown) {
+  const summary = metadataObject(meta, "tally_import_summary");
+  if (!summary) return null;
+  const status = typeof summary["status"] === "string" ? summary["status"] : "not reported";
+  const count = (key: string) => typeof summary[key] === "number" ? summary[key] : "—";
+  const voucher = typeof summary["voucher_number"] === "string" ? summary["voucher_number"] : "—";
+  return `STATUS ${status} · CREATED ${count("created")} · ALTERED ${count("altered")} · ERRORS ${count("errors")} · CANCELLED ${count("cancelled")} · EXCEPTIONS ${count("exceptions")} · Voucher ${voucher}`;
+}
+
+function tallyLineErrors(meta: unknown) {
+  const summary = metadataObject(meta, "tally_import_summary");
+  const errors = summary?.["line_errors"];
+  return Array.isArray(errors) ? errors.filter((error): error is string => typeof error === "string") : [];
+}
+
+function requestInspection(meta: unknown) {
+  const request = metadataObject(meta, "request_inspection");
+  return request ? Object.entries(request).map(([key, value]) => `${key.replace(/_/g, " ")}: ${typeof value === "object" ? JSON.stringify(value) : String(value)}`) : [];
 }
 
 function Audit() {
@@ -110,7 +147,24 @@ function Audit() {
                       <TableCell className="text-sm">
                         {r.entity_type === "purchase" && r.entity_id ? <Link to="/purchases/$purchaseId" params={{ purchaseId: r.entity_id }} className="underline underline-offset-2">Purchase</Link> : (r.entity_type ?? "—").replace(/_/g, " ")}
                       </TableCell>
-                      <TableCell className="max-w-[420px] text-xs text-muted-foreground">{details(r.metadata)}</TableCell>
+                      <TableCell className="max-w-[420px] text-xs text-muted-foreground">
+                        <div className="break-words">{details(r.metadata)}</div>
+                        {metadataString(r.metadata, "diagnostic") && <p className="mt-1 break-words">{metadataString(r.metadata, "diagnostic")}</p>}
+                        {tallySummaryText(r.metadata) && <p className="mt-1 break-words">{tallySummaryText(r.metadata)}</p>}
+                        {!!tallyLineErrors(r.metadata).length && <p className="mt-1 break-words text-destructive">Line errors: {tallyLineErrors(r.metadata).join(" · ")}</p>}
+                        {!!requestInspection(r.metadata).length && (
+                          <details className="mt-2">
+                            <summary className="cursor-pointer text-primary">Show voucher fields inspected</summary>
+                            <ul className="mt-2 max-h-40 list-disc overflow-auto break-words rounded bg-muted p-3 pl-6 text-[10px]">{requestInspection(r.metadata).map((field) => <li key={field}>{field}</li>)}</ul>
+                          </details>
+                        )}
+                        {rawTallyResponse(r.metadata) && (
+                          <details className="mt-2">
+                            <summary className="cursor-pointer text-primary">Show raw Tally response</summary>
+                            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-[10px]">{rawTallyResponse(r.metadata)}</pre>
+                          </details>
+                        )}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

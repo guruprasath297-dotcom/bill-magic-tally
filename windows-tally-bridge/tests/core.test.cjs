@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, makeResult } = require('../electron/core.cjs');
+const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, processPurchaseWithStockRecovery, makeResult } = require('../electron/core.cjs');
 
 const mockResponse = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => body });
 const runTallyCheck = (responses, port = 9000) => {
@@ -191,6 +191,34 @@ test('accepts XML only when Tally reports a created or altered voucher', () => {
   assert.match(failed.errors[0], /Unknown party ledger/);
 });
 
+test('captures all import counters and reports an exception without inventing a LINEERROR', () => {
+  const raw = '<RESPONSE><CREATED>0</CREATED><ALTERED>0</ALTERED><LASTVCHID>0</LASTVCHID><ERRORS>0</ERRORS><CANCELLED>0</CANCELLED><EXCEPTIONS>1</EXCEPTIONS></RESPONSE>';
+  const parsed = parseTallyResponse(raw);
+
+  assert.equal(parsed.ok, false);
+  assert.equal(parsed.status, null);
+  assert.equal(parsed.voucherNumber, null);
+  assert.deepEqual(parsed.summary, {
+    status: null, created: 0, altered: 0, errors: 0, cancelled: 0, exceptions: 1,
+    line_errors: [], voucher_number: null,
+  });
+  assert.match(parsed.errors.join(' '), /EXCEPTIONS=1/);
+  assert.match(parsed.errors.join(' '), /no LINEERROR explanation/);
+});
+
+test('STATUS zero, cancellation and nested LINEERROR text prevent success', () => {
+  const rejected = parseTallyResponse('<RESPONSE><STATUS>0</STATUS><CREATED>1</CREATED><ALTERED>0</ALTERED><ERRORS>0</ERRORS></RESPONSE>');
+  const cancelled = parseTallyResponse('<RESPONSE><STATUS>1</STATUS><CREATED>1</CREATED><ALTERED>0</ALTERED><CANCELLED>1</CANCELLED></RESPONSE>');
+  const lineError = parseTallyResponse('<RESPONSE><CREATED>0</CREATED><LINEERROR><![CDATA[Unknown & inactive Stock Item]]></LINEERROR></RESPONSE>');
+
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.errors.join(' '), /STATUS=0/);
+  assert.equal(cancelled.ok, false);
+  assert.match(cancelled.errors.join(' '), /CANCELLED=1/);
+  assert.equal(lineError.ok, false);
+  assert.deepEqual(lineError.summary.line_errors, ['Unknown & inactive Stock Item']);
+});
+
 test('accepts JSON success and rejects JSON errors', () => {
   assert.equal(parseTallyResponse('{"body":{"data":{"created":1,"altered":0,"lastvchid":"V-9"}}}').voucherNumber, 'V-9');
   assert.equal(parseTallyResponse('{"created":0,"errors":["Bad item"]}').ok, false);
@@ -205,14 +233,14 @@ test('reads native Tally JSON keys regardless of casing and underscores', () => 
 test('numeric Tally error counts are not shown as error messages', () => {
   const parsed = parseTallyResponse('{"created":0,"altered":0,"errors":2}');
   assert.equal(parsed.ok, false);
-  assert.deepEqual(parsed.errors, ['TallyPrime reported an import error.']);
+  assert.deepEqual(parsed.errors, ['TallyPrime reported ERRORS=2 without a LINEERROR explanation.']);
 });
 
-test('malformed JSON keeps the result unconfirmed and warns before retry', () => {
+test('malformed JSON keeps the result unconfirmed without asking to change connection settings', () => {
   const parsed = parseTallyResponse('{"created":1,');
   assert.equal(parsed.ok, false);
   assert.match(parsed.errors[0], /Purchase Register before retrying/);
-  assert.match(parsed.errors[0], /JSONEx or XML/);
+  assert.doesNotMatch(parsed.errors[0], /JSONEx or XML/);
 });
 
 test('result payload includes queue identity and success only after parsed confirmation', () => {
@@ -221,4 +249,25 @@ test('result payload includes queue identity and success only after parsed confi
   assert.equal(result.result, 'SUCCESS');
   assert.equal(result.tally_voucher_number, 'V-9');
   assert.equal(makeResult(job, { ok: false, errors: ['Not accepted'] }).result, 'FAILED');
+});
+
+test('result payload carries the parsed import summary and complete raw Tally response', () => {
+  const raw = '<RESPONSE><STATUS>1</STATUS><CREATED>1</CREATED><ALTERED>0</ALTERED><LASTVCHID>PV-9</LASTVCHID><ERRORS>0</ERRORS></RESPONSE>';
+  const parsed = parseTallyResponse(raw);
+  const result = makeResult({ purchase_id: 'purchase-id', idempotency_key: 'company:purchase-id' }, { ...parsed, response: raw });
+
+  assert.equal(result.result, 'SUCCESS');
+  assert.equal(result.tally_response, raw);
+  assert.equal(result.tally_import_summary.voucher_number, 'PV-9');
+});
+
+test('the purchase Bridge returns the full Tally response and exception summary to PurchaseFlow', async () => {
+  const raw = '<RESPONSE><CREATED>0</CREATED><ALTERED>0</ALTERED><LASTVCHID>0</LASTVCHID><ERRORS>0</ERRORS><CANCELLED>0</CANCELLED><EXCEPTIONS>1</EXCEPTIONS></RESPONSE>';
+  const job = { port: 9000, mode: 'XML', payload: '<ENVELOPE />' };
+  const result = await processPurchaseWithStockRecovery(job, async () => mockResponse(200, raw));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.response, raw);
+  assert.equal(result.summary.exceptions, 1);
+  assert.match(result.errors.join(' '), /EXCEPTIONS=1/);
 });

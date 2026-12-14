@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, processPurchaseWithStockRecovery, synchronizeTallyMasters, makeResult, newRequestId } = require('./core.cjs');
 
-const BRIDGE_VERSION = '1.1.0';
+const BRIDGE_VERSION = '1.1.1';
 const HEARTBEAT_MS = 45_000;
 const POLL_MS = 7_000;
 const MASTER_SYNC_POLL_MS = 30_000;
@@ -100,6 +100,10 @@ async function postJobResult(config, result) {
     ? 'SUCCESS'
     : ['FAILED', 'MASTER_NOT_FOUND', 'MASTER_CREATE_FAILED'].includes(acknowledgement?.result) ? acknowledgement.result : result.result;
   const errorMessage = typeof acknowledgement?.error_message === 'string' ? acknowledgement.error_message : result.error_message;
+  const summary = result.tally_import_summary;
+  const importSummary = summary
+    ? ` Tally reply: STATUS=${summary.status ?? 'not reported'}; CREATED=${summary.created}; ALTERED=${summary.altered}; ERRORS=${summary.errors}; CANCELLED=${summary.cancelled}; EXCEPTIONS=${summary.exceptions}.`
+    : '';
   if (acceptedResult === 'SUCCESS') {
     sendEvent('success', `Purchase sent to TallyPrime${result.tally_voucher_number ? ` as voucher ${result.tally_voucher_number}` : ''}.`);
   } else if (acceptedResult === 'MASTER_NOT_FOUND' || acceptedResult === 'MASTER_CREATE_FAILED') {
@@ -108,7 +112,7 @@ async function postJobResult(config, result) {
     const name = typeof resolution?.requested_name === 'string' ? ` “${resolution.requested_name}”` : '';
     sendEvent('info', `${masterLabel}${name} needs your approval in PurchaseFlow. The purchase remains pending${errorMessage ? `: ${errorMessage}` : '.'}`);
   } else {
-    sendEvent('failure', `Purchase was not confirmed in TallyPrime: ${errorMessage || 'Import was rejected.'}`);
+    sendEvent('failure', `Purchase was not confirmed in TallyPrime: ${errorMessage || 'Import was rejected.'}${importSummary}`);
   }
   await writePending(null);
 }

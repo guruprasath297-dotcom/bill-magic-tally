@@ -179,6 +179,18 @@ export async function handleFetchJobs(request: Request) {
   return json({ jobs });
 }
 
+const TallyImportSummarySchema = z.object({
+  status: z.string().max(40).nullable(),
+  created: z.number().int().nonnegative(),
+  altered: z.number().int().nonnegative(),
+  errors: z.number().int().nonnegative(),
+  cancelled: z.number().int().nonnegative(),
+  exceptions: z.number().int().nonnegative(),
+  line_errors: z.array(z.string().max(2000)).max(200),
+  voucher_number: z.string().max(100).nullable(),
+  response_truncated: z.boolean().optional(),
+});
+
 const ResultSchema = z.object({
   purchase_id: z.string().uuid(),
   idempotency_key: z.string().min(1).max(200),
@@ -188,6 +200,8 @@ const ResultSchema = z.object({
   master_created: MasterCreatedSchema.optional(),
   tally_voucher_number: z.string().max(100).nullable().optional(),
   tally_response: z.unknown().optional(),
+  tally_import_summary: TallyImportSummarySchema.optional(),
+  tally_response_truncated: z.boolean().optional(),
   error_message: z.string().max(2000).nullable().optional(),
   timestamp: z.string().datetime({ offset: true }),
 });
@@ -247,20 +261,36 @@ export async function handleJobResult(request: Request) {
   if (d.master_created) await cacheCreatedMaster(sb, b.company_id, d.master_created);
   const verified = verifyBridgeReportedResult(d.result, d.tally_response);
   const parsedTallyResponse = verified.parsed;
-  const finalResult = verified.finalResult;
-  const failureMessage = verified.errorMessage ?? d.error_message ?? "Tally rejected the voucher.";
+  const responseTruncated = d.tally_response_truncated === true || d.tally_import_summary?.response_truncated === true;
+  const finalResult = responseTruncated ? "FAILED" as const : verified.finalResult;
+  const failureMessage = responseTruncated
+    ? "The Tally response was truncated, so the import cannot be confirmed. Check TallyPrime's Purchase Register before retrying."
+    : verified.errorMessage ?? d.error_message ?? "Tally rejected the voucher.";
   const response = (d.tally_response ?? null) as never;
+  const responseSummary = parsedTallyResponse?.summary ?? d.tally_import_summary ?? null;
+  const bridgeVoucherNumber = d.tally_voucher_number?.trim() ?? "";
+  const voucherNumber = parsedTallyResponse?.voucherNumber ?? (bridgeVoucherNumber && !/^0+$/.test(bridgeVoucherNumber) ? bridgeVoucherNumber : null);
   if (finalResult === "SUCCESS") {
     await sb.from("tally_sync_queue").update({ status: "SYNCED", last_error: null, tally_response: response, synced_at: d.timestamp, locked_at: null }).eq("id", q.id);
-    await sb.from("purchase_invoices").update({ tally_voucher_number: parsedTallyResponse?.voucherNumber ?? d.tally_voucher_number ?? null, tally_response: response, synced_at: d.timestamp })
+    await sb.from("purchase_invoices").update({ tally_voucher_number: voucherNumber, tally_response: response, synced_at: d.timestamp })
       .eq("id", d.purchase_id).eq("company_id", b.company_id);
     await sb.from("tally_settings").upsert({ company_id: b.company_id, last_sync_at: d.timestamp });
   } else {
     await sb.from("tally_sync_queue").update({ status: "FAILED", last_error: failureMessage, tally_response: response, locked_at: null }).eq("id", q.id);
+    const { error: invoiceResponseError } = await sb.from("purchase_invoices").update({ tally_response: response })
+      .eq("id", d.purchase_id).eq("company_id", b.company_id);
+    if (invoiceResponseError) console.error("Could not copy the failed Tally response to the purchase invoice", invoiceResponseError);
   }
   await sb.from("audit_logs").insert({
     company_id: b.company_id, action: finalResult === "SUCCESS" ? "TALLY_SYNCED" : "TALLY_SYNC_FAILED", entity_type: "purchase", entity_id: d.purchase_id,
-    metadata: { bridge: b.name, voucher_number: d.tally_voucher_number ?? null, error: finalResult === "FAILED" ? failureMessage : null },
+    metadata: {
+      bridge: b.name,
+      voucher_number: voucherNumber,
+      error: finalResult === "FAILED" ? failureMessage : null,
+      ...(responseSummary ? { tally_import_summary: { ...responseSummary, ...(responseTruncated ? { response_truncated: true } : {}) } } : {}),
+      ...(typeof d.tally_response === "string" ? { raw_tally_response: d.tally_response } : {}),
+      ...(responseTruncated ? { tally_response_truncated: true } : {}),
+    },
   });
   return json({ ok: true, result: finalResult, ...(finalResult === "FAILED" ? { error_message: failureMessage } : {}) });
 }

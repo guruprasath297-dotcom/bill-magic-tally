@@ -149,7 +149,7 @@ function decodeXmlText(value) {
 
 function extractLineErrors(body) {
   return [...String(body ?? '').matchAll(/<LINEERROR(?:\s[^>]*)?>([\s\S]*?)<\/LINEERROR\s*>/gi)]
-    .map((match) => decodeXmlText(match[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()))
+    .map((match) => decodeXmlText(String(match[1] ?? '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim())
     .filter(Boolean);
 }
 
@@ -666,6 +666,8 @@ function importFailure(error, prefix = '') {
   return { ok: false, created: 0, altered: 0, errors: [`${prefix}${message}`], voucherNumber: null, response: null, missingMaster: null };
 }
 
+const MAX_TALLY_RESPONSE_CHARS = 200_000;
+
 async function sendPurchaseImport(job, fetchImpl) {
   const response = await fetchImpl(`http://127.0.0.1:${normalizeTallyPort(job.port)}`, {
     method: 'POST',
@@ -674,11 +676,22 @@ async function sendPurchaseImport(job, fetchImpl) {
     signal: AbortSignal.timeout(60_000),
   });
   const responseText = await response.text();
-  const parsed = response.ok ? parseTallyResponse(responseText) : {
-    ok: false, created: 0, altered: 0, errors: [`TallyPrime returned HTTP ${response.status}.${safeResponsePreview(responseText) ? ` Response: ${safeResponsePreview(responseText)}` : ''}`], voucherNumber: null, missingMaster: null,
+  const parsed = parseTallyResponse(responseText);
+  if (!response.ok) {
+    parsed.ok = false;
+    parsed.errors.unshift(`TallyPrime returned HTTP ${response.status}.${safeResponsePreview(responseText) ? ` Response: ${safeResponsePreview(responseText)}` : ''}`);
+  }
+  const responseTruncated = responseText.length > MAX_TALLY_RESPONSE_CHARS;
+  if (responseTruncated) {
+    parsed.ok = false;
+    parsed.summary.response_truncated = true;
+    parsed.errors.push(`TallyPrime's raw response exceeded ${MAX_TALLY_RESPONSE_CHARS} characters and was truncated; check the Purchase Register before retrying.`);
+  }
+  return {
+    ...parsed,
+    response: responseText.slice(0, MAX_TALLY_RESPONSE_CHARS),
+    ...(responseTruncated ? { responseTruncated: true } : {}),
   };
-  if (!parsed.ok && parsed.errors.length === 0) parsed.errors.push('TallyPrime did not confirm that it created or changed the purchase.');
-  return { ...parsed, response: responseText.slice(0, 40_000) };
 }
 
 function quantityWithUnit(value, unit) {
@@ -892,9 +905,51 @@ async function checkTallyConnection(port, fetchImpl = globalThis.fetch) {
   return { running: true, status: 'CONNECTED', company: companies.name, companies: companies.names, companyCount: companies.count, version: null, port: boundedPort, httpStatus: response.status, error: null, message: detail };
 }
 
+function normalizedVoucherNumber(value) {
+  const text = String(value ?? '').trim();
+  return !text || /^0+$/.test(text) ? null : text;
+}
+
+function importResult(fields) {
+  const errors = [...fields.lineErrors, ...fields.messages];
+  if (fields.status != null && fields.status !== '1') errors.push(`TallyPrime returned STATUS=${fields.status}; import was not confirmed.`);
+  if (fields.errorCount > 0 && fields.lineErrors.length === 0 && fields.messages.length === 0) {
+    errors.push(`TallyPrime reported ERRORS=${fields.errorCount} without a LINEERROR explanation.`);
+  }
+  if (fields.cancelled > 0) errors.push(`TallyPrime reported CANCELLED=${fields.cancelled}.`);
+  if (fields.exceptions > 0) {
+    errors.push(`TallyPrime reported EXCEPTIONS=${fields.exceptions}${fields.lineErrors.length ? '.' : ' but returned no LINEERROR explanation.'}`);
+  }
+  if (fields.created + fields.altered === 0 && errors.length === 0) errors.push('TallyPrime did not report a created or altered voucher.');
+  const summary = {
+    status: fields.status == null ? null : String(fields.status).slice(0, 40),
+    created: fields.created,
+    altered: fields.altered,
+    errors: fields.errorCount,
+    cancelled: fields.cancelled,
+    exceptions: fields.exceptions,
+    line_errors: fields.lineErrors.slice(0, 200),
+    voucher_number: fields.voucherNumber,
+  };
+  return {
+    ok: (fields.status == null || fields.status === '1') && fields.created + fields.altered > 0 && errors.length === 0,
+    created: fields.created,
+    altered: fields.altered,
+    errorCount: fields.errorCount,
+    cancelled: fields.cancelled,
+    exceptions: fields.exceptions,
+    status: fields.status,
+    lineErrors: fields.lineErrors,
+    errors,
+    voucherNumber: fields.voucherNumber,
+    summary,
+    missingMaster: extractMissingMaster(errors),
+  };
+}
+
 function parseTallyResponse(body) {
   const text = String(body || '').replace(/^\uFEFF/, '').trim();
-  if (!text) return { ok: false, created: 0, altered: 0, errors: ['TallyPrime returned an empty response.'], voucherNumber: null, missingMaster: null };
+  if (!text) return importResult({ status: null, created: 0, altered: 0, errorCount: 0, cancelled: 0, exceptions: 0, lineErrors: [], messages: ['TallyPrime returned an empty response.'], voucherNumber: null });
   if (text.startsWith('{') || text.startsWith('[')) {
     try {
       const parsed = JSON.parse(text);
@@ -905,39 +960,52 @@ function parseTallyResponse(body) {
         const entry = Object.entries(obj).find(([key]) => wanted.has(normalizeKey(key)));
         return entry?.[1];
       };
-      const asNumber = (v) => Number.parseInt(String(v ?? '0'), 10) || 0;
+      const asCount = (item) => Math.max(0, Number.parseInt(String(item ?? '0'), 10) || 0);
       const bodyData = value(value(parsed, ['body']), ['data']);
       const data = bodyData ?? value(parsed, ['data']) ?? parsed;
-      const lineErrors = value(data, ['lineerror', 'lineerrors']);
+      const statusValue = value(data, ['status']) ?? value(value(parsed, ['header']), ['status']) ?? value(parsed, ['status']);
+      const status = statusValue == null || String(statusValue).trim() === '' ? null : String(statusValue).trim();
       const errorValue = value(data, ['errors', 'error']);
-      const toErrorList = (items) => (Array.isArray(items) ? items : items == null || items === '' ? [] : [items])
-        .map((item) => decodeXmlText(String(item).trim())).filter(Boolean);
-      const errors = toErrorList(lineErrors);
       const numericErrorCount = typeof errorValue === 'number' || (typeof errorValue === 'string' && /^\d+$/.test(errorValue.trim()));
-      if (!numericErrorCount) errors.push(...toErrorList(errorValue));
-      const created = asNumber(value(data, ['created', 'CREATED']));
-      const altered = asNumber(value(data, ['altered', 'ALTERED']));
-      const voucherNumber = value(data, ['lastvchid', 'lastvch_id', 'lastvchno', 'vouchernumber']);
-      const explicitErrors = asNumber(numericErrorCount ? errorValue : value(data, ['errorcount', 'error_count']));
-      if (explicitErrors > 0 && errors.length === 0) errors.push('TallyPrime reported an import error.');
-      return { ok: errors.length === 0 && created + altered > 0, created, altered, errors, voucherNumber: voucherNumber ? String(voucherNumber) : null, missingMaster: extractMissingMaster(errors) };
+      const asErrorList = (items) => (Array.isArray(items) ? items : items == null || items === '' ? [] : [items])
+        .map((item) => decodeXmlText(String(item).trim())).filter(Boolean);
+      const lineErrors = asErrorList(value(data, ['lineerror', 'lineerrors']) ?? value(parsed, ['lineerror', 'lineerrors']));
+      const messages = numericErrorCount ? [] : asErrorList(errorValue);
+      const errorCount = numericErrorCount ? asCount(errorValue) : asCount(value(data, ['errorcount', 'error_count']));
+      const voucher = value(data, ['lastvchid', 'lastvch_id', 'lastvchno', 'vouchernumber']);
+      return importResult({
+        status,
+        created: asCount(value(data, ['created'])),
+        altered: asCount(value(data, ['altered'])),
+        errorCount,
+        cancelled: asCount(value(data, ['cancelled', 'canceled'])),
+        exceptions: asCount(value(data, ['exceptions'])),
+        lineErrors,
+        messages,
+        voucherNumber: normalizedVoucherNumber(voucher),
+      });
     } catch {
-      return {
-        ok: false,
-        created: 0,
-        altered: 0,
-        errors: ['TallyPrime returned malformed JSON and did not confirm whether the purchase was added. Check TallyPrime’s Purchase Register before retrying. If the voucher is absent, switch the connection mode to JSONEx or XML (fallback), then retry.'],
-        voucherNumber: null,
-        missingMaster: null,
-      };
+      return importResult({ status: null, created: 0, altered: 0, errorCount: 0, cancelled: 0, exceptions: 0,
+        lineErrors: [], messages: ['TallyPrime returned malformed JSON and did not confirm whether the purchase was added. Check TallyPrime’s Purchase Register before retrying.'], voucherNumber: null });
     }
   }
-  const tag = (name) => text.match(new RegExp(`<${name}[^>]*>([^<]*)</${name}>`, 'i'))?.[1]?.trim();
-  const errors = extractLineErrors(text);
-  const created = Number.parseInt(tag('CREATED') || '0', 10) || 0;
-  const altered = Number.parseInt(tag('ALTERED') || '0', 10) || 0;
-  if ((Number.parseInt(tag('ERRORS') || '0', 10) || 0) > 0 && errors.length === 0) errors.push('TallyPrime reported an import error.');
-  return { ok: errors.length === 0 && created + altered > 0, created, altered, errors, voucherNumber: tag('LASTVCHID') || null, missingMaster: extractMissingMaster(errors) };
+  const tag = (name) => text.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}\\s*>`, 'i'))?.[1]?.trim() ?? null;
+  const lineErrors = extractLineErrors(text);
+  const created = Math.max(0, Number.parseInt(tag('CREATED') || '0', 10) || 0);
+  const altered = Math.max(0, Number.parseInt(tag('ALTERED') || '0', 10) || 0);
+  const errorCount = extractReportedErrorCount(text, lineErrors.length);
+  const status = extractImportStatus(text);
+  return importResult({
+    status,
+    created,
+    altered,
+    errorCount,
+    cancelled: Math.max(0, Number.parseInt(tag('CANCELLED') || '0', 10) || 0),
+    exceptions: Math.max(0, Number.parseInt(tag('EXCEPTIONS') || '0', 10) || 0),
+    lineErrors,
+    messages: [],
+    voucherNumber: normalizedVoucherNumber(tag('LASTVCHID') || tag('LASTVCH_ID') || tag('LASTVCHNO')),
+  });
 }
 
 function makeResult(job, outcome) {
@@ -952,6 +1020,8 @@ function makeResult(job, outcome) {
     result,
     tally_voucher_number: outcome.voucherNumber,
     tally_response: outcome.response ?? null,
+    ...(outcome.summary ? { tally_import_summary: outcome.summary } : {}),
+    ...(outcome.responseTruncated ? { tally_response_truncated: true } : {}),
     error_message: outcome.ok ? null : (outcome.errors || ['TallyPrime did not confirm the purchase.']).join('; ').slice(0, 2000),
     ...(masterResult ? { master_resolution: { ...masterResult, purchase_id: job.purchase_id, idempotency_key: job.idempotency_key } } : {}),
     ...(outcome.createdMaster ? { master_created: outcome.createdMaster } : {}),

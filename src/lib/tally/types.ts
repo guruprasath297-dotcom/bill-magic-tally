@@ -33,7 +33,31 @@ export type TallyVoucher = {
   inventoryEntries: TallyInventoryEntry[];
 };
 
-export type TallyImportResult = { ok: boolean; created: number; altered: number; errors: string[]; voucherNumber: string | null };
+export type TallyImportSummary = {
+  status: string | null;
+  created: number;
+  altered: number;
+  errors: number;
+  cancelled: number;
+  exceptions: number;
+  line_errors: string[];
+  voucher_number: string | null;
+  response_truncated?: boolean;
+};
+
+export type TallyImportResult = {
+  ok: boolean;
+  created: number;
+  altered: number;
+  errorCount: number;
+  cancelled: number;
+  exceptions: number;
+  status: string | null;
+  lineErrors: string[];
+  errors: string[];
+  voucherNumber: string | null;
+  summary: TallyImportSummary;
+};
 
 export class TallyBridgeUnavailable extends Error {
   constructor() {

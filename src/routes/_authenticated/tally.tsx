@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useMembership } from "@/lib/company";
 import { APP_NAME } from "@/lib/app-config";
@@ -49,9 +50,18 @@ function TallyPage() {
   const test = useServerFn(testTallyConnection);
   const retry = useServerFn(retryTallySync);
   const canWrite = !!m?.roles.some((r) => r !== "VIEWER");
+  const [retryPurchaseId, setRetryPurchaseId] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const doRetry = async (purchaseId: string) => {
-    try { await retry({ data: { purchaseId } }); toast.success("Sent back to the queue."); void qc.invalidateQueries({ queryKey: ["tally"] }); }
+    setRetrying(true);
+    try {
+      await retry({ data: { purchaseId, confirmedNoVoucher: true } });
+      toast.success("Sent back to the queue with the same purchase identity.");
+      setRetryPurchaseId(null);
+      void qc.invalidateQueries({ queryKey: ["tally"] });
+    }
     catch (e) { toast.error(e instanceof Error ? e.message : "Could not retry."); }
+    finally { setRetrying(false); }
   };
 
   const { data } = useQuery({
@@ -78,6 +88,8 @@ function TallyPage() {
 
   const s = data?.settings;
   const queue = data?.queue ?? [];
+  const retryTarget = queue.find((item) => item.purchase_id === retryPurchaseId);
+  const retryInvoice = retryTarget?.purchase_invoices as { invoice_number: string | null; suppliers: { name: string } | null } | null;
   const pending = queue.filter((x) => x.status === "READY" || x.status === "SYNCING").length;
   const needsMaster = queue.filter((x) => x.status === "WAITING_FOR_MASTER_RESOLUTION").length;
   const failed = queue.filter((x) => x.status === "FAILED").length;
@@ -182,7 +194,7 @@ function TallyPage() {
                     <div className="text-xs text-muted-foreground">Attempts {x.attempts}{x.last_error ? ` · ${x.last_error}` : ""}{x.status === "WAITING_FOR_MASTER_RESOLUTION" ? " · Open to resolve" : ""}</div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      {x.status === "FAILED" && canWrite && <Button size="sm" variant="outline" onClick={(e) => { e.preventDefault(); e.stopPropagation(); void doRetry(x.purchase_id); }}>Retry</Button>}
+                      {x.status === "FAILED" && canWrite && <Button size="sm" variant="outline" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setRetryPurchaseId(x.purchase_id); }}>Check & retry</Button>}
                       <Badge variant={x.status === "FAILED" ? "destructive" : x.status === "SYNCED" ? "default" : "secondary"}>{tallyLabel(x.status)}</Badge>
                     </div>
                   </Link>
@@ -192,6 +204,22 @@ function TallyPage() {
           )}
         </CardContent>
       </Card>
+      <AlertDialog open={retryPurchaseId !== null} onOpenChange={(open) => { if (!open && !retrying) setRetryPurchaseId(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Check TallyPrime before retrying</AlertDialogTitle>
+            <AlertDialogDescription>
+              Open TallyPrime’s Purchase Register and check {retryInvoice?.invoice_number ? `invoice ${retryInvoice.invoice_number}` : "this invoice"}{retryInvoice?.suppliers?.name ? ` for ${retryInvoice.suppliers.name}` : ""}. If you find it or are unsure, cancel. Retrying an existing voucher could create a duplicate.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={retrying}>Cancel</AlertDialogCancel>
+            <Button type="button" disabled={retrying || !retryPurchaseId} onClick={() => { if (retryPurchaseId) void doRetry(retryPurchaseId); }}>
+              {retrying ? "Checking…" : "I checked; retry"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

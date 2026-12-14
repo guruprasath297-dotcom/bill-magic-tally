@@ -6,6 +6,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { idempotencyKey, isBridgeOnline, preparePurchasePayload, type TallyMode } from "./tally";
 import { loadPurchaseInput } from "./tally/load";
 import { createManualMasterSyncPlan } from "./tally/master-sync-policy";
+import { getTallyRetryBlockReason } from "./tally/responseParser";
 
 type Sb = SupabaseClient<Database>;
 const STALE_MASTER_SYNC_MS = 45 * 60 * 1000;
@@ -163,11 +164,28 @@ export const revokeTallyBridge = createServerFn({ method: "POST" })
 /** Puts a FAILED job back to READY so the bridge picks it up again. */
 export const retryTallySync = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d) => z.object({ purchaseId: z.string().uuid() }).parse(d))
+  .inputValidator((d) => z.object({ purchaseId: z.string().uuid(), confirmedNoVoucher: z.literal(true) }).parse(d))
   .handler(async ({ data, context }) => {
-    const { data: row, error } = await context.supabase.from("tally_sync_queue").update({ status: "READY", last_error: null, bridge_id: null, locked_at: null })
-      .eq("purchase_id", data.purchaseId).eq("status", "FAILED").select("id").maybeSingle();
-    if (error || !row) throw new Error("Only failed purchases can be retried.");
+    const companyId = await companyOf(context.supabase, context.userId);
+    const { data: previous, error: readError } = await context.supabase.from("tally_sync_queue")
+      .select("id, status, idempotency_key, tally_response")
+      .eq("purchase_id", data.purchaseId).eq("company_id", companyId).maybeSingle();
+    if (readError || !previous || previous.status !== "FAILED") throw new Error("Only failed purchases can be retried.");
+    const retryBlock = getTallyRetryBlockReason(previous.tally_response, data.confirmedNoVoucher);
+    if (retryBlock) throw new Error(retryBlock);
+    const { data: row, error } = await context.supabase.from("tally_sync_queue")
+      .update({ status: "READY", last_error: null, bridge_id: null, locked_at: null })
+      .eq("id", previous.id).eq("company_id", companyId).eq("status", "FAILED").select("id").maybeSingle();
+    if (error || !row) throw new Error("Could not safely return this failed purchase to the queue.");
+    const { error: auditError } = await context.supabase.from("audit_logs").insert({
+      company_id: companyId,
+      user_id: context.userId,
+      action: "TALLY_RETRY_CONFIRMED_ABSENT",
+      entity_type: "purchase",
+      entity_id: data.purchaseId,
+      metadata: { confirmed_no_voucher_in_purchase_register: true, idempotency_key: previous.idempotency_key },
+    });
+    if (auditError) console.error("Could not record the Tally retry confirmation", auditError);
     return { ok: true };
   });
 
