@@ -92,6 +92,27 @@
       "when": 1797064237587,
       "tag": "0012_queue_full_tally_sync_on_company_change",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797273739522,
+      "tag": "0013_stage_tally_master_sync_safely",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797273966548,
+      "tag": "0014_lock_tally_sync_staging_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797274186193,
+      "tag": "0015_allow_generic_tally_sync_failure",
+      "breakpoints": true
     }
   ]
 }

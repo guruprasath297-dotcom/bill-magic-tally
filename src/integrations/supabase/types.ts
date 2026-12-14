@@ -1032,6 +1032,49 @@ export type Database = {
           },
         ]
       }
+      tally_master_sync_staging: {
+        Row: {
+          company_id: string
+          created_at: string
+          master_type: string
+          record: NonNullable<Json>
+          record_name: string
+          sync_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          master_type: string
+          record: NonNullable<Json>
+          record_name: string
+          sync_id: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          master_type?: string
+          record?: NonNullable<Json>
+          record_name?: string
+          sync_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_master_sync_staging_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tally_master_sync_staging_sync_id_fkey"
+            columns: ["sync_id"]
+            isOneToOne: false
+            referencedRelation: "tally_master_sync_runs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tally_settings: {
         Row: {
           bridge_last_seen_at: string | null
@@ -1386,6 +1429,15 @@ export type Database = {
         Returns: string
       }
       current_company_id: { Args: Record<PropertyKey, never>; Returns: string }
+      fail_tally_master_sync: {
+        Args: {
+          _company: string
+          _master_type: string
+          _message: string
+          _sync_id: string
+        }
+        Returns: boolean
+      }
       finalize_tally_master_sync: {
         Args: { _company: string; _max_alter_id: number; _sync_id: string }
         Returns: undefined
@@ -1397,9 +1449,27 @@ export type Database = {
         }
         Returns: boolean
       }
+      reset_tally_master_sync: {
+        Args: {
+          _company: string
+          _since_alter_id: number
+          _sync_id: string
+          _sync_mode: string
+        }
+        Returns: boolean
+      }
       resolve_tally_sync_master: {
         Args: { _purchase: string; _resolution: Json }
         Returns: boolean
+      }
+      stage_tally_master_batch: {
+        Args: {
+          _company: string
+          _master_type: string
+          _rows: Json
+          _sync_id: string
+        }
+        Returns: Json
       }
       switch_tally_master_company: {
         Args: { _company_id: string; _company_name: string; _user_id: string }

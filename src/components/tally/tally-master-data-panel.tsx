@@ -25,13 +25,63 @@ const MASTER_SECTIONS = [
 ] as const;
 type MasterType = (typeof MASTER_SECTIONS)[number]["key"];
 type MasterViewRow = { name: string; detail: string | null; metadata: string | null; active: boolean };
+type SyncRun = { id: string; status: string; sync_mode: string; counts: unknown; error_message: string | null; created_at: string; started_at: string | null; completed_at: string | null };
+type TypeMetrics = { status?: string; count?: number; records_received?: number; records_saved?: number; records_updated?: number; error?: string; last_successful_sync_at?: string };
 type Overview = {
   companyName: string | null;
   companies: string[];
   lastSyncAt: string | null;
   counts: Record<MasterType, number>;
-  run: { id: string; status: string; sync_mode: string; error_message: string | null; created_at: string; completed_at: string | null } | null;
+  run: SyncRun | null;
+  lastSuccessfulRun: SyncRun | null;
+  lastFailedRun: SyncRun | null;
 };
+
+function readTypeMetrics(run: SyncRun | null | undefined, type: MasterType): TypeMetrics | null {
+  if (!run?.counts || typeof run.counts !== "object" || Array.isArray(run.counts)) return null;
+  const value = (run.counts as Record<string, unknown>)[type];
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as TypeMetrics;
+}
+
+function getTypeFailure(overview: Overview | undefined, type: MasterType) {
+  const run = overview?.run?.status === "FAILED" ? overview.run : overview?.lastFailedRun;
+  if (!run) return null;
+  const metric = readTypeMetrics(run, type);
+  const messageMatches = run.error_message?.toLowerCase().includes(type.replaceAll("_", " ").toLowerCase()) ?? false;
+  const successfulAt = overview?.lastSuccessfulRun?.completed_at ? Date.parse(overview.lastSuccessfulRun.completed_at) : 0;
+  const failedAt = Date.parse(run.created_at);
+  if (failedAt <= successfulAt || (metric?.status !== "FAILED" && !messageMatches)) return null;
+  return { run, metric };
+}
+
+function getTypeStatus(overview: Overview | undefined, type: MasterType) {
+  const run = overview?.run;
+  const current = readTypeMetrics(run, type);
+  if (run?.status === "RUNNING" && !isStaleRun(run)) return "SYNCHRONIZING";
+  if (run?.status === "RUNNING" && current?.status === "SYNCHRONIZING") return "FAILED";
+  if (getTypeFailure(overview, type)) return "FAILED";
+  if (overview?.lastSuccessfulRun?.status === "COMPLETED") return "SYNCHRONIZED";
+  return "NOT_SYNCHRONIZED";
+}
+
+function getTypeDisplayMetrics(overview: Overview | undefined, type: MasterType) {
+  const run = overview?.run;
+  const attempt = readTypeMetrics(run, type);
+  const failure = getTypeFailure(overview, type);
+  const failedAttempt = !!failure || (run?.status === "RUNNING" && isStaleRun(run) && attempt?.status === "SYNCHRONIZING");
+  const successfulRun = run?.status === "COMPLETED" ? run : overview?.lastSuccessfulRun;
+  const successful = readTypeMetrics(successfulRun, type);
+  return {
+    received: failedAttempt ? failure?.metric?.records_received ?? attempt?.records_received ?? null : successful?.records_received ?? successful?.count ?? null,
+    saved: failedAttempt ? 0 : successful?.records_saved ?? null,
+    updated: failedAttempt ? 0 : successful?.records_updated ?? null,
+    lastSuccessfulAt: successful?.last_successful_sync_at ?? successfulRun?.completed_at ?? null,
+    error: failedAttempt ? failure?.metric?.error ?? failure?.run.error_message ?? attempt?.error ?? run?.error_message ?? "This refresh stopped before its exports were confirmed." : null,
+    attemptedReceived: run?.status === "RUNNING" && !isStaleRun(run) ? attempt?.records_received ?? 0 : null,
+    receivedLabel: failedAttempt ? "Received (failed)" : "Received",
+  };
+}
 
 async function loadMasterRows(companyId: string, type: MasterType, search: string): Promise<MasterViewRow[]> {
   const pattern = search.trim() ? `%${search.trim()}%` : "%";
@@ -72,18 +122,22 @@ async function loadMasterRows(companyId: string, type: MasterType, search: strin
 }
 
 async function loadOverview(companyId: string): Promise<Overview> {
-  const [stock, ledgers, units, stockGroups, ledgerGroups, godowns, settings, runs] = await Promise.all([
+  const [stock, ledgers, units, stockGroups, ledgerGroups, godowns, settings, runs, lastSuccessful, lastFailed] = await Promise.all([
     supabase.from("tally_stock_items").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("is_active", true),
     supabase.from("tally_ledgers").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("is_active", true),
     supabase.from("tally_units").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("is_active", true),
     supabase.from("tally_stock_groups").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("is_active", true),
     supabase.from("tally_ledger_groups").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("is_active", true),
     supabase.from("tally_godowns").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("is_active", true),
-    supabase.from("tally_settings").select("tally_company_name, tally_companies, master_last_sync_at").eq("company_id", companyId).maybeSingle(),
-    supabase.from("tally_master_sync_runs").select("id, status, sync_mode, error_message, created_at, completed_at")
+    supabase.from("tally_settings").select("tally_company_name, tally_companies").eq("company_id", companyId).maybeSingle(),
+    supabase.from("tally_master_sync_runs").select("id, status, sync_mode, counts, error_message, created_at, started_at, completed_at")
       .eq("company_id", companyId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("tally_master_sync_runs").select("id, status, sync_mode, counts, error_message, created_at, started_at, completed_at")
+      .eq("company_id", companyId).eq("status", "COMPLETED").order("completed_at", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("tally_master_sync_runs").select("id, status, sync_mode, counts, error_message, created_at, started_at, completed_at")
+      .eq("company_id", companyId).eq("status", "FAILED").order("completed_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
-  const results = [stock, ledgers, units, stockGroups, ledgerGroups, godowns, settings, runs];
+  const results = [stock, ledgers, units, stockGroups, ledgerGroups, godowns, settings, runs, lastSuccessful, lastFailed];
   const failed = results.find((result) => result.error);
   if (failed?.error) throw failed.error;
   return {
@@ -91,17 +145,26 @@ async function loadOverview(companyId: string): Promise<Overview> {
     companies: Array.isArray(settings.data?.tally_companies)
       ? settings.data.tally_companies.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
       : [],
-    lastSyncAt: settings.data?.master_last_sync_at ?? null,
+    lastSyncAt: lastSuccessful.data?.completed_at ?? null,
     counts: {
       STOCK_ITEM: stock.count ?? 0, LEDGER: ledgers.count ?? 0, UNIT: units.count ?? 0,
       STOCK_GROUP: stockGroups.count ?? 0, LEDGER_GROUP: ledgerGroups.count ?? 0, GODOWN: godowns.count ?? 0,
     },
     run: runs.data ?? null,
+    lastSuccessfulRun: lastSuccessful.data ?? null,
+    lastFailedRun: lastFailed.data ?? null,
   };
 }
 
 const formatDate = (value: string | null) => value ? new Date(value).toLocaleString("en-IN") : "Never";
-const statusLabel = (status: string | undefined) => status === "RUNNING" ? "Syncing" : status === "QUEUED" ? "Waiting for Bridge" : status === "FAILED" ? "Failed" : status === "COMPLETED" ? "Up to date" : "Not synced";
+const statusLabel = (status: string | undefined) => status === "RUNNING" ? "Syncing" : status === "QUEUED" ? "Waiting for Bridge" : status === "FAILED" ? "Failed" : status === "COMPLETED" ? "Synchronized" : "Not synced";
+const typeStatusLabel = (status: string) => status === "SYNCHRONIZING" ? "Synchronizing" : status === "SYNCHRONIZED" ? "Synchronized" : status === "FAILED" ? "Failed" : "Not synchronized";
+const typeStatusVariant = (status: string) => status === "FAILED" ? "destructive" as const : status === "SYNCHRONIZING" ? "secondary" as const : "outline" as const;
+const isStaleRun = (run: SyncRun | null | undefined) => {
+  if (run?.status !== "RUNNING") return false;
+  const startedAt = run.started_at ? Date.parse(run.started_at) : 0;
+  return Date.now() - (Number.isFinite(startedAt) ? startedAt : 0) >= 45 * 60 * 1000;
+};
 
 export function TallyMasterDataPanel({ companyId, canEdit }: { companyId: string; canEdit: boolean }) {
   const queryClient = useQueryClient();
@@ -125,7 +188,7 @@ export function TallyMasterDataPanel({ companyId, canEdit }: { companyId: string
     setRequesting(true);
     try {
       const result = await requestSync();
-      toast.success(result.status === "RUNNING" ? "Tally master refresh is already running." : "Tally master refresh queued.");
+      toast.success(result.status === "RUNNING" ? "A Tally master refresh is already running." : "Full Tally master refresh queued.");
       await queryClient.invalidateQueries({ queryKey: ["tally-master-overview", companyId] });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not queue a Tally master refresh.");
@@ -153,15 +216,15 @@ export function TallyMasterDataPanel({ companyId, canEdit }: { companyId: string
 
   const data = overview.data;
   const currentSection = MASTER_SECTIONS.find((section) => section.key === type);
-  const failed = data?.run?.status === "FAILED";
-  const count = data?.counts[type] ?? 0;
+  const failed = data?.run?.status === "FAILED" || isStaleRun(data?.run);
+  const summaryStatus = isStaleRun(data?.run) ? "FAILED" : data?.run?.status;
 
   return (
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
         <div>
           <CardTitle className="flex items-center gap-2"><Database className="h-5 w-5" />Tally Data</CardTitle>
-          <CardDescription>{data?.companyName ? `Selected Tally company: ${data.companyName}` : "No TallyPrime company has checked in yet."} · Last refresh {formatDate(data?.lastSyncAt ?? null)}</CardDescription>
+          <CardDescription>{data?.companyName ? `Selected Tally company: ${data.companyName}` : "No TallyPrime company has checked in yet."} · Last successful sync {formatDate(data?.lastSyncAt ?? null)}</CardDescription>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {data?.companies.length ? (
@@ -178,27 +241,46 @@ export function TallyMasterDataPanel({ companyId, canEdit }: { companyId: string
               </Select>
             </div>
           ) : <p className="text-xs text-muted-foreground">Start the Bridge with TallyPrime open to load company choices.</p>}
-          <Badge variant={failed ? "destructive" : data?.run?.status === "RUNNING" || data?.run?.status === "QUEUED" ? "secondary" : "outline"}>
-            {statusLabel(data?.run?.status)}
+          <Badge variant={failed ? "destructive" : summaryStatus === "RUNNING" || summaryStatus === "QUEUED" ? "secondary" : "outline"}>
+            {statusLabel(summaryStatus)}
           </Badge>
-          {canEdit && <Button size="sm" onClick={syncNow} disabled={requesting || !data?.companyName || data?.run?.status === "RUNNING" || data?.run?.status === "QUEUED"}>
+          {canEdit && <Button size="sm" onClick={syncNow} disabled={requesting || !data?.companyName || data?.run?.status === "QUEUED" || (data?.run?.status === "RUNNING" && !isStaleRun(data.run))}>
             <RefreshCw className={`h-4 w-4 ${requesting || data?.run?.status === "RUNNING" ? "animate-spin" : ""}`} />
             {requesting ? "Queueing…" : "Sync Now"}
           </Button>}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          {MASTER_SECTIONS.map((section) => (
-            <div key={section.key} className="border-l-2 border-primary/40 pl-3">
-              <dt className="text-xs text-muted-foreground">{section.label}</dt>
-              <dd className="mt-1 text-lg font-semibold tabular-nums">{data?.counts[section.key] ?? "—"}</dd>
-            </div>
-          ))}
-        </dl>
+        <p className="text-xs font-medium text-muted-foreground">Records saved in PurchaseFlow</p>
+        <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 xl:grid-cols-3">
+          {MASTER_SECTIONS.map((section) => {
+            const typeStatus = getTypeStatus(data, section.key);
+            const metrics = getTypeDisplayMetrics(data, section.key);
+            return (
+            <section key={section.key} aria-label={section.label} className="space-y-2 border-l-2 border-primary/40 pl-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-medium">{section.label}</h3>
+                <Badge variant={typeStatusVariant(typeStatus)}>{typeStatusLabel(typeStatus)}</Badge>
+              </div>
+              <p className="text-lg font-semibold tabular-nums">{data?.counts[section.key] ?? "—"}</p>
+              <p className="text-xs text-muted-foreground">Last successful: {formatDate(metrics.lastSuccessfulAt)}</p>
+              <dl className="grid grid-cols-3 gap-2 text-xs">
+                <div><dt className="text-muted-foreground">{metrics.receivedLabel}</dt><dd className="mt-0.5 font-medium tabular-nums">{metrics.received ?? "—"}</dd></div>
+                <div><dt className="text-muted-foreground">New saved</dt><dd className="mt-0.5 font-medium tabular-nums">{metrics.saved ?? "—"}</dd></div>
+                <div><dt className="text-muted-foreground">Updated</dt><dd className="mt-0.5 font-medium tabular-nums">{metrics.updated ?? "—"}</dd></div>
+              </dl>
+              {metrics.attemptedReceived !== null && <p className="text-xs text-muted-foreground">This attempt has received {metrics.attemptedReceived}; changes wait for all exports.</p>}
+              {metrics.error && <p className="break-words text-xs text-destructive">{metrics.error}</p>}
+            </section>
+            );
+          })}
+        </div>
 
         {failed && data?.run?.error_message && (
-          <Alert variant="destructive"><AlertTitle>Master refresh failed</AlertTitle><AlertDescription>{data.run.error_message}</AlertDescription></Alert>
+          <Alert variant="destructive"><AlertTitle>Master refresh failed</AlertTitle><AlertDescription>{data?.run?.error_message}</AlertDescription></Alert>
+        )}
+        {isStaleRun(data?.run) && !data?.run?.error_message && (
+          <Alert variant="destructive"><AlertTitle>Master refresh stopped</AlertTitle><AlertDescription>The previous refresh did not finish. Use Sync Now to request a fresh full export.</AlertDescription></Alert>
         )}
         {data?.run?.status === "QUEUED" && <p className="text-sm text-muted-foreground">The refresh will start when the Windows Bridge is running.</p>}
         {overview.error && <p className="text-sm text-destructive">Could not load Tally master data.</p>}
@@ -214,7 +296,7 @@ export function TallyMasterDataPanel({ companyId, canEdit }: { companyId: string
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input className="pl-9" aria-label={`Search ${currentSection?.label ?? "Tally masters"}`} placeholder={`Search ${currentSection?.label.toLowerCase() ?? "Tally masters"}…`} value={search} onChange={(event) => setSearch(event.target.value)} />
           </div>
-          <p className="text-xs text-muted-foreground">{rows.isFetching ? "Loading…" : `${rows.data?.length ?? 0} shown · ${count} active`}</p>
+          <p className="text-xs text-muted-foreground">{rows.isFetching ? "Loading…" : `${rows.data?.length ?? 0} shown · ${data?.counts[type] ?? 0} saved active`}</p>
         </div>
 
         <div className="overflow-x-auto">
@@ -226,7 +308,7 @@ export function TallyMasterDataPanel({ companyId, canEdit }: { companyId: string
                   <TableCell className="min-w-48 font-medium">{row.name}</TableCell>
                   <TableCell>{row.detail ?? "—"}</TableCell>
                   <TableCell>{row.metadata ?? "—"}</TableCell>
-                  <TableCell><Badge variant={row.active ? "outline" : "secondary"}>{row.active ? "Current" : "Removed from Tally"}</Badge></TableCell>
+                  <TableCell><Badge variant={row.active ? "outline" : "secondary"}>{row.active ? "Saved" : "Removed from Tally"}</Badge></TableCell>
                 </TableRow>
               ))}
               {!rows.isFetching && !rows.data?.length && <TableRow><TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">No matching {currentSection?.label.toLowerCase() ?? "masters"}.</TableCell></TableRow>}

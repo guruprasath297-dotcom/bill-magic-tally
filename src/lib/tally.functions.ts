@@ -5,8 +5,10 @@ import type { Database } from "@/integrations/supabase/types";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { idempotencyKey, isBridgeOnline, preparePurchasePayload, type TallyMode } from "./tally";
 import { loadPurchaseInput } from "./tally/load";
+import { createManualMasterSyncPlan } from "./tally/master-sync-policy";
 
 type Sb = SupabaseClient<Database>;
+const STALE_MASTER_SYNC_MS = 45 * 60 * 1000;
 
 async function companyOf(sb: Sb, userId: string) {
   const { data } = await sb.from("profiles").select("company_id").eq("id", userId).maybeSingle();
@@ -45,7 +47,7 @@ export const requestTallyMasterSync = createServerFn({ method: "POST" })
     const companyId = await requireManager(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: settings, error: settingsError } = await supabaseAdmin.from("tally_settings")
-      .select("tally_company_name, master_full_sync_at, master_last_alter_id")
+      .select("tally_company_name")
       .eq("company_id", companyId).maybeSingle();
     if (settingsError) throw new Error("Could not read Tally settings.");
     if (!settings) throw new Error("Save Tally settings and connect the Windows Bridge before syncing master data.");
@@ -53,20 +55,48 @@ export const requestTallyMasterSync = createServerFn({ method: "POST" })
     if (!companyName) throw new Error("Start the Windows Bridge with TallyPrime open before syncing master data.");
 
     const { data: active, error: activeError } = await supabaseAdmin.from("tally_master_sync_runs")
-      .select("id, status, sync_mode")
+      .select("id, status, sync_mode, started_at, since_alter_id")
       .eq("company_id", companyId).in("status", ["QUEUED", "RUNNING"]).maybeSingle();
     if (activeError) throw new Error("Could not check the current Tally refresh.");
-    if (active) return { runId: active.id, status: active.status, syncMode: active.sync_mode };
 
-    const fullAt = settings.master_full_sync_at ? Date.parse(settings.master_full_sync_at) : 0;
-    const syncMode = !fullAt || Date.now() - fullAt >= 7 * 24 * 60 * 60 * 1000 ? "FULL" : "INCREMENTAL";
+    if (active?.status === "RUNNING") {
+      const startedAt = active.started_at ? Date.parse(active.started_at) : 0;
+      const age = Date.now() - (Number.isFinite(startedAt) ? startedAt : 0);
+      if (age < STALE_MASTER_SYNC_MS) return { runId: active.id, status: active.status, syncMode: active.sync_mode };
+      const { error } = await supabaseAdmin.rpc("reset_tally_master_sync", {
+        _company: companyId,
+        _sync_id: active.id,
+        _sync_mode: "FULL",
+        _since_alter_id: 0,
+      });
+      if (error) throw new Error("Could not safely restart the interrupted full Tally refresh.");
+      return { runId: active.id, status: "QUEUED", syncMode: "FULL" };
+    }
+
+    const manualPlan = createManualMasterSyncPlan();
+    if (active?.status === "QUEUED") {
+      const { data: queued, error } = await supabaseAdmin.from("tally_master_sync_runs").update({
+        sync_mode: manualPlan.syncMode,
+        since_alter_id: manualPlan.sinceAlterId,
+        counts: {},
+        error_message: null,
+      }).eq("id", active.id).eq("company_id", companyId).eq("status", "QUEUED")
+        .select("id, status, sync_mode").maybeSingle();
+      if (error) throw new Error("Could not switch the waiting refresh to a full Tally export.");
+      if (queued) return { runId: queued.id, status: queued.status, syncMode: queued.sync_mode };
+      const { data: raced } = await supabaseAdmin.from("tally_master_sync_runs")
+        .select("id, status, sync_mode").eq("company_id", companyId).in("status", ["QUEUED", "RUNNING"]).maybeSingle();
+      if (raced) return { runId: raced.id, status: raced.status, syncMode: raced.sync_mode };
+    }
+
+    const { syncMode, sinceAlterId } = manualPlan;
     const { data: run, error } = await supabaseAdmin.from("tally_master_sync_runs").insert({
       company_id: companyId,
       requested_by: context.userId,
       source_company: companyName,
       sync_mode: syncMode,
       status: "QUEUED",
-      since_alter_id: settings.master_last_alter_id,
+      since_alter_id: sinceAlterId,
     }).select("id, status, sync_mode").maybeSingle();
     if (error?.code === "23505") {
       const { data: raced } = await supabaseAdmin.from("tally_master_sync_runs")

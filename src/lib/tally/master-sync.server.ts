@@ -31,11 +31,31 @@ const MasterRecordSchema = z.object({
 });
 
 const EventSchema = z.discriminatedUnion("event", [
+  z.object({ event: z.literal("type_start"), run_id: z.string().uuid(), master_type: z.enum(MASTER_TYPES) }),
   z.object({ event: z.literal("batch"), run_id: z.string().uuid(), master_type: z.enum(MASTER_TYPES), records: z.array(MasterRecordSchema).max(200) }),
   z.object({ event: z.literal("type_complete"), run_id: z.string().uuid(), master_type: z.enum(MASTER_TYPES), count: z.number().int().min(0).max(1_000_000), max_alter_id: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }),
+  z.object({ event: z.literal("type_failed"), run_id: z.string().uuid(), master_type: z.enum(MASTER_TYPES), message: z.string().trim().min(1).max(2000) }),
   z.object({ event: z.literal("complete"), run_id: z.string().uuid(), max_alter_id: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }),
   z.object({ event: z.literal("failed"), run_id: z.string().uuid(), message: z.string().trim().min(1).max(2000) }),
 ]);
+
+const BatchStatsSchema = z.object({
+  records_received: z.number().int().nonnegative(),
+  records_new: z.number().int().nonnegative(),
+  records_updated: z.number().int().nonnegative(),
+});
+
+function jsonObject(value: Json): Record<string, Json | undefined> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, Json | undefined>
+    : {};
+}
+
+function numberField(value: Json | undefined, key: string) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return 0;
+  const field = value[key];
+  return typeof field === "number" && Number.isSafeInteger(field) && field >= 0 ? field : 0;
+}
 
 function dateMillis(value: string | null | undefined) {
   if (!value) return 0;
@@ -88,17 +108,23 @@ export async function handleMasterSyncClaim(request: Request) {
   const { data: active } = await sb.from("tally_master_sync_runs")
     .select(RUN_SELECT)
     .eq("company_id", bridge.company_id).in("status", ["QUEUED", "RUNNING"]).maybeSingle();
+  let queued = active?.status === "QUEUED" ? active : null;
   if (active?.status === "RUNNING") {
     const age = Date.now() - dateMillis(active.started_at);
     if (active.bridge_id === bridge.id || age >= STALE_RUN_MS) {
-      await sb.from("tally_master_sync_runs").update({ status: "QUEUED", bridge_id: null, started_at: null, error_message: "Restarting an interrupted Tally master refresh." })
-        .eq("id", active.id).eq("company_id", bridge.company_id).eq("status", "RUNNING");
+      const { error } = await sb.rpc("reset_tally_master_sync", {
+        _company: bridge.company_id,
+        _sync_id: active.id,
+        _sync_mode: active.sync_mode,
+        _since_alter_id: active.since_alter_id,
+      });
+      if (error) return json({ error: "Could not safely restart the interrupted Tally master refresh." }, 500);
+      queued = { ...active, status: "QUEUED", bridge_id: null, started_at: null };
     } else {
       return json({ job: null });
     }
   }
 
-  let queued = active?.status === "QUEUED" ? active : null;
   if (!queued) queued = await queueAutomaticSync(sb, bridge.company_id, companyName, settings);
   if (!queued || queued.status !== "QUEUED") return json({ job: null });
 
@@ -131,28 +157,70 @@ export async function handleMasterSyncEvent(request: Request) {
   if (!run) return json({ error: "Tally master sync was not found." }, 404);
   if (run.status !== "RUNNING" || run.bridge_id !== bridge.id) return json({ error: "This Tally master sync is not assigned to this Bridge." }, 409);
 
-  if (event.event === "failed") {
-    const { data: updated } = await sb.from("tally_master_sync_runs").update({
-      status: "FAILED", error_message: event.message, completed_at: new Date().toISOString(),
-    }).eq("id", run.id).eq("company_id", bridge.company_id).eq("bridge_id", bridge.id).eq("status", "RUNNING").select("id").maybeSingle();
-    return updated ? json({ ok: true }) : json({ error: "Could not record the failed synchronization." }, 409);
+  if (event.event === "failed" || event.event === "type_failed") {
+    const { data, error } = await sb.rpc("fail_tally_master_sync", {
+      _company: bridge.company_id,
+      _sync_id: run.id,
+      _master_type: event.event === "type_failed" ? event.master_type : "",
+      _message: event.message,
+    });
+    return !error && data ? json({ ok: true }) : json({ error: "Could not record the failed synchronization." }, 409);
+  }
+
+  if (event.event === "type_start") {
+    const counts = jsonObject(run.counts);
+    const { error } = await sb.from("tally_master_sync_runs").update({
+      counts: {
+        ...counts,
+        [event.master_type]: {
+          status: "SYNCHRONIZING",
+          records_received: 0,
+          staged_new: 0,
+          staged_updated: 0,
+          records_saved: 0,
+          records_updated: 0,
+        },
+      },
+    }).eq("id", run.id).eq("company_id", bridge.company_id).eq("bridge_id", bridge.id).eq("status", "RUNNING");
+    return error ? json({ error: "Could not record the Tally master export starting." }, 500) : json({ ok: true });
   }
 
   if (event.event === "batch") {
-    const { error } = await sb.rpc("upsert_tally_master_batch", {
+    const { data, error } = await sb.rpc("stage_tally_master_batch", {
       _company: bridge.company_id,
       _sync_id: run.id,
       _master_type: event.master_type,
       _rows: event.records,
     });
-    if (error) return json({ error: "Could not save this Tally master batch." }, 500);
-    return json({ ok: true, received: event.records.length });
+    if (error) return json({ error: "Could not stage this Tally master batch; no saved masters were changed." }, 500);
+    const stats = BatchStatsSchema.safeParse(data);
+    if (!stats.success) return json({ error: "The database returned invalid Tally master batch counts; no saved masters were changed." }, 500);
+    return json({ ok: true, ...stats.data });
   }
 
   if (event.event === "type_complete") {
-    const currentCounts = run.counts && typeof run.counts === "object" && !Array.isArray(run.counts)
-      ? run.counts as Record<string, Json | undefined> : {};
-    const updatedCounts: Json = { ...currentCounts, [event.master_type]: { count: event.count, max_alter_id: event.max_alter_id } };
+    const currentCounts = jsonObject(run.counts);
+    const metric = currentCounts[event.master_type] ?? (event.count === 0 ? {
+      status: "SYNCHRONIZING",
+      records_received: 0,
+      staged_new: 0,
+      staged_updated: 0,
+      records_saved: 0,
+      records_updated: 0,
+    } : undefined);
+    const received = numberField(metric, "records_received");
+    if (!metric || received !== event.count) {
+      const message = `Tally reported ${event.count} ${event.master_type.replaceAll("_", " ")} rows, but ${received} rows were staged. Existing saved records were preserved.`;
+      await sb.rpc("fail_tally_master_sync", {
+        _company: bridge.company_id, _sync_id: run.id, _master_type: event.master_type, _message: message,
+      });
+      return json({ error: message }, 409);
+    }
+    const priorMetric = metric && typeof metric === "object" && !Array.isArray(metric) ? metric : {};
+    const updatedCounts: Json = {
+      ...currentCounts,
+      [event.master_type]: { ...priorMetric, status: "SYNCHRONIZING", count: event.count, max_alter_id: event.max_alter_id },
+    };
     const { error } = await sb.from("tally_master_sync_runs").update({
       counts: updatedCounts,
       max_alter_id: Math.max(Number(run.max_alter_id ?? 0), event.max_alter_id),
@@ -161,18 +229,26 @@ export async function handleMasterSyncEvent(request: Request) {
     return json({ ok: true });
   }
 
-  const counts = run.counts && typeof run.counts === "object" && !Array.isArray(run.counts)
-    ? run.counts as Record<string, unknown> : {};
-  if (MASTER_TYPES.some((type) => !(type in counts))) return json({ error: "The Bridge did not complete every Tally master set." }, 409);
+  const counts = jsonObject(run.counts);
+  const incompleteType = MASTER_TYPES.find((type) => {
+    const metric = counts[type];
+    return !metric || typeof metric !== "object" || Array.isArray(metric)
+      || metric["status"] !== "SYNCHRONIZING" || typeof metric["count"] !== "number"
+      || metric["count"] !== numberField(metric, "records_received");
+  });
+  if (incompleteType) return json({ error: `The Bridge did not validate all ${incompleteType.replaceAll("_", " ")} records; saved masters were left unchanged.` }, 409);
+
   const { error } = await sb.rpc("finalize_tally_master_sync", {
     _company: bridge.company_id,
     _sync_id: run.id,
     _max_alter_id: event.max_alter_id,
   });
   if (error) {
-    const message = "Tally did not return a complete, safe master snapshot. Existing data was left active.";
-    await sb.from("tally_master_sync_runs").update({ status: "FAILED", error_message: message, completed_at: new Date().toISOString() })
-      .eq("id", run.id).eq("company_id", bridge.company_id).eq("bridge_id", bridge.id).eq("status", "RUNNING");
+    const detail = error.message || "Tally did not return a complete, safe master snapshot.";
+    const message = `${detail} Existing saved records were preserved.`.slice(0, 2000);
+    await sb.rpc("fail_tally_master_sync", {
+      _company: bridge.company_id, _sync_id: run.id, _master_type: "", _message: message,
+    });
     return json({ error: message }, 409);
   }
   return json({ ok: true, status: "COMPLETED" });

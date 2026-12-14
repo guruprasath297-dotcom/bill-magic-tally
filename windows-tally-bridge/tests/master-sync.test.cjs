@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {
   buildMasterCollectionRequest,
   extractMasterRows,
+  readTallyMasterSet,
   synchronizeTallyMasters,
 } = require('../electron/core.cjs');
 
@@ -31,10 +32,28 @@ test('master XML exports cover all six types and target the configured Tally com
 
 test('incremental XML filters to Tally alteration IDs greater than the saved cursor', () => {
   const xml = buildMasterCollectionRequest('LEDGER', 'Thamarai Traders', 409);
+  const collectionEnd = xml.indexOf('</COLLECTION>');
+  const formulaStart = xml.indexOf('&lt;SYSTEM');
 
   assert.ok(xml.includes('<FILTERS>PurchaseFlowAltered</FILTERS>'));
   assert.ok(xml.includes('$AlterID &gt; 409'));
+  assert.ok(formulaStart > collectionEnd, 'the TDL formula belongs beside the collection, not inside it');
   assert.throws(() => buildMasterCollectionRequest('LEDGER', 'Thamarai Traders', -1), /cursor is invalid/);
+});
+
+test('a valid XML export without STATUS is accepted only when complete master records are present', async () => {
+  const body = '<ENVELOPE><BODY><DATA><TALLYMESSAGE><STOCKITEM NAME="Rice"><NAME>Rice</NAME><GUID>g-1</GUID><ALTERID>12</ALTERID><BASEUNITS>Kg</BASEUNITS></STOCKITEM></TALLYMESSAGE></DATA></BODY></ENVELOPE>';
+  const result = await readTallyMasterSet(9000, 'STOCK_ITEM', 'Thamarai Traders', 0, async () => mockResponse(body));
+
+  assert.equal(result.records.length, 1);
+  assert.equal(result.records[0]?.name, 'Rice');
+  assert.equal(result.statusConfirmed, false);
+});
+
+test('an HTTP 200 with no STATUS and no actual master rows is not a successful export', async () => {
+  const body = '<ENVELOPE><HEADER><VERSION>1</VERSION></HEADER><BODY><DATA /></BODY></ENVELOPE>';
+
+  await assert.rejects(() => readTallyMasterSet(9000, 'STOCK_ITEM', 'Thamarai Traders', 0, async () => mockResponse(body)), /HTTP 200; STATUS=missing; ERRORS=0; parsed 0\/0 STOCK ITEM rows/);
 });
 
 test('stock and ledger XML parsing retains stable GUIDs, alteration IDs, GST, HSN and group data', () => {
@@ -69,7 +88,9 @@ test('a complete sync sends bounded batches and reports all six sets before fina
 
   assert.deepEqual(result.counts, { STOCK_ITEM: 1, LEDGER: 1, UNIT: 1, STOCK_GROUP: 1, LEDGER_GROUP: 1, GODOWN: 1 });
   assert.equal(events.filter((event) => event.event === 'batch').length, 6);
+  assert.equal(events.filter((event) => event.event === 'type_start').length, 6);
   assert.equal(events.filter((event) => event.event === 'type_complete').length, 6);
+  assert.equal(events.filter((event) => event.event === 'type_failed').length, 0);
   assert.equal(events.at(-1)?.event, 'complete');
   assert.equal(events.at(-1)?.max_alter_id, 26);
 });
@@ -84,6 +105,13 @@ test('an unsuccessful master export aborts before completion', async () => {
     async (event) => { events.push(event); },
   ), /did not confirm the STOCK ITEM export/);
   assert.equal(events.some((event) => event.event === 'complete'), false);
+  assert.equal(events.some((event) => event.event === 'type_failed' && event.master_type === 'STOCK_ITEM'), true);
+});
+
+test('HTTP 200 with STATUS 0 and parseable rows is not accepted as a successful export', async () => {
+  const body = '<ENVELOPE><HEADER><STATUS>0</STATUS></HEADER><BODY><DATA><TALLYMESSAGE><STOCKITEM NAME="Not Confirmed"><NAME>Not Confirmed</NAME><ALTERID>9</ALTERID></STOCKITEM></TALLYMESSAGE></DATA></BODY></ENVELOPE>';
+
+  await assert.rejects(() => readTallyMasterSet(9000, 'STOCK_ITEM', 'Thamarai Traders', 0, async () => mockResponse(body)), /STATUS=0; ERRORS=0; parsed 1\/1 STOCK ITEM rows/);
 });
 
 test('master uploads are split into batches of at most 200 rows', async () => {

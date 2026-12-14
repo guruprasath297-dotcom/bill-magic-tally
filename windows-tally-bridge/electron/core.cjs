@@ -248,12 +248,13 @@ function buildMasterCollectionRequest(masterType, tallyCompany, sinceAlterId = 0
   const company = typeof tallyCompany === 'string' && tallyCompany.trim()
     ? `<SVCURRENTCOMPANY>${xmlEscape(tallyCompany)}</SVCURRENTCOMPANY>`
     : '';
-  const filter = cursor > 0
-    ? `<FILTERS>PurchaseFlowAltered</FILTERS>&lt;SYSTEM TYPE="Formulae" NAME="PurchaseFlowAltered"&gt;$AlterID &gt; ${cursor}&lt;/SYSTEM&gt;`
+  const filter = cursor > 0 ? '<FILTERS>PurchaseFlowAltered</FILTERS>' : '';
+  const formula = cursor > 0
+    ? `&lt;SYSTEM TYPE="Formulae" NAME="PurchaseFlowAltered"&gt;$AlterID &gt; ${cursor}&lt;/SYSTEM&gt;`
     : '';
   const methods = spec.fields.map((field) => `<NATIVEMETHOD>${field}</NATIVEMETHOD>`).join('');
   const collectionName = `PurchaseFlow ${spec.type} Masters`;
-  return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>${collectionName}</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>${company}</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION ISMODIFY="No" ISFIXED="No" ISINITIALIZE="Yes" ISOPTION="No" ISINTERNAL="No" NAME="${collectionName}"><TYPE>${spec.tallyType}</TYPE>${methods}${filter}</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
+  return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>${collectionName}</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>${company}</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION ISMODIFY="No" ISFIXED="No" ISINITIALIZE="Yes" ISOPTION="No" ISINTERNAL="No" NAME="${collectionName}"><TYPE>${spec.tallyType}</TYPE>${methods}${filter}</COLLECTION>${formula}</TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
 }
 
 function masterImportEnvelope(masterXml, tallyCompany) {
@@ -462,19 +463,32 @@ function extractMasterRows(body, masterType) {
   return rows;
 }
 
+function countMasterXmlRows(body, masterType) {
+  const spec = MASTER_SYNC_TYPES.find((item) => item.type === masterType);
+  if (!spec) throw new Error(`Unsupported Tally master type: ${masterType}`);
+  return [...String(body ?? '').matchAll(new RegExp(`<${spec.xmlTag}\\b`, 'gi'))].length;
+}
+
 async function readTallyMasterSet(port, masterType, tallyCompany, sinceAlterId, fetchImpl = globalThis.fetch) {
   const request = buildMasterCollectionRequest(masterType, tallyCompany, sinceAlterId);
   const response = await postXml(port, request, fetchImpl, 120_000);
   if (!response.ok) throw new Error(`TallyPrime ${masterType.replaceAll('_', ' ')} export returned HTTP ${response.status}.${safeResponsePreview(response.text) ? ` ${safeResponsePreview(response.text)}` : ''}`);
   const xml = xmlDocumentInfo(response.text);
-  if (!xml.valid) throw new Error(`${xml.error}${safeResponsePreview(response.text) ? ` ${safeResponsePreview(response.text)}` : ''}`);
+  if (!xml.valid) throw new Error(`${xml.error} Tally response: HTTP ${response.status}; XML validation failed; STATUS=${extractImportStatus(response.text) ?? 'missing'}.`);
   const errors = extractLineErrors(response.text);
   if (errors.length) throw new Error(`TallyPrime ${masterType.replaceAll('_', ' ')} export failed: ${errors.join('; ')}`);
   const status = extractImportStatus(response.text);
-  if (status !== '1') throw new Error(`TallyPrime did not confirm the ${masterType.replaceAll('_', ' ')} export${status ? ` (status ${status})` : ''}.`);
+  const errorCount = extractReportedErrorCount(response.text, errors.length);
   const records = extractMasterRows(response.text, masterType);
+  const xmlRowCount = countMasterXmlRows(response.text, masterType);
+  const evidence = `HTTP ${response.status}; STATUS=${status ?? 'missing'}; ERRORS=${errorCount}; parsed ${records.length}/${xmlRowCount} ${masterType.replaceAll('_', ' ')} rows`;
+  if (errorCount > 0) throw new Error(`TallyPrime ${masterType.replaceAll('_', ' ')} export reported ${errorCount} error(s). ${evidence}.`);
+  if (records.length !== xmlRowCount) throw new Error(`TallyPrime returned an incomplete ${masterType.replaceAll('_', ' ')} export: some records could not be read. ${evidence}.`);
+  if (status !== '1' && !(status == null && records.length > 0)) {
+    throw new Error(`TallyPrime did not confirm the ${masterType.replaceAll('_', ' ')} export. ${evidence}. No saved records were changed.`);
+  }
   const maxAlterId = records.reduce((max, row) => Math.max(max, row.alter_id ?? 0), 0);
-  return { records, maxAlterId };
+  return { records, maxAlterId, statusConfirmed: status === '1' };
 }
 
 async function synchronizeTallyMasters(job, fetchImpl, sendCloudEvent, onActivity = () => {}) {
@@ -485,20 +499,34 @@ async function synchronizeTallyMasters(job, fetchImpl, sendCloudEvent, onActivit
   const sinceAlterId = job.sync_mode === 'INCREMENTAL' ? Number(job.since_alter_id) || 0 : 0;
   let maxAlterId = sinceAlterId;
   const counts = {};
+  let totalNew = 0;
+  let totalUpdated = 0;
 
   for (const spec of MASTER_SYNC_TYPES) {
     onActivity(`Reading ${spec.type.replaceAll('_', ' ').toLowerCase()} from ${job.company}.`);
-    const result = await readTallyMasterSet(port, spec.type, job.company, sinceAlterId, fetchImpl);
-    for (let offset = 0; offset < result.records.length; offset += 200) {
-      await sendCloudEvent({ event: 'batch', run_id: job.id, master_type: spec.type, records: result.records.slice(offset, offset + 200) });
+    try {
+      await sendCloudEvent({ event: 'type_start', run_id: job.id, master_type: spec.type });
+      const result = await readTallyMasterSet(port, spec.type, job.company, sinceAlterId, fetchImpl);
+      if (!result.statusConfirmed) onActivity(`${spec.type.replaceAll('_', ' ')} returned ${result.records.length} complete, parseable records without a STATUS field; validating record data instead of accepting HTTP alone.`);
+      for (let offset = 0; offset < result.records.length; offset += 200) {
+        const acknowledgement = await sendCloudEvent({ event: 'batch', run_id: job.id, master_type: spec.type, records: result.records.slice(offset, offset + 200) });
+        totalNew += Number(acknowledgement?.records_new ?? 0);
+        totalUpdated += Number(acknowledgement?.records_updated ?? 0);
+      }
+      await sendCloudEvent({ event: 'type_complete', run_id: job.id, master_type: spec.type, count: result.records.length, max_alter_id: result.maxAlterId });
+      counts[spec.type] = result.records.length;
+      maxAlterId = Math.max(maxAlterId, result.maxAlterId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : `TallyPrime ${spec.type.replaceAll('_', ' ')} export failed.`;
+      try {
+        await sendCloudEvent({ event: 'type_failed', run_id: job.id, master_type: spec.type, message: message.slice(0, 2000) });
+      } catch { /* The run will be recoverable after its Bridge lease expires. */ }
+      throw new Error(message);
     }
-    await sendCloudEvent({ event: 'type_complete', run_id: job.id, master_type: spec.type, count: result.records.length, max_alter_id: result.maxAlterId });
-    counts[spec.type] = result.records.length;
-    maxAlterId = Math.max(maxAlterId, result.maxAlterId);
   }
 
   await sendCloudEvent({ event: 'complete', run_id: job.id, max_alter_id: maxAlterId });
-  return { counts, maxAlterId };
+  return { counts, maxAlterId, recordsSaved: totalNew, recordsUpdated: totalUpdated };
 }
 
 async function createApprovedMaster(job, action, fetchImpl, onActivity = () => {}) {

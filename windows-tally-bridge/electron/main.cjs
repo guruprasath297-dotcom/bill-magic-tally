@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, processPurchaseWithStockRecovery, synchronizeTallyMasters, makeResult, newRequestId } = require('./core.cjs');
 
-const BRIDGE_VERSION = '1.0.9';
+const BRIDGE_VERSION = '1.1.0';
 const HEARTBEAT_MS = 45_000;
 const POLL_MS = 7_000;
 const MASTER_SYNC_POLL_MS = 30_000;
@@ -154,7 +154,7 @@ async function processMasterSync(config, job) {
       (message) => sendEvent('info', message),
     );
     const total = Object.values(result.counts).reduce((sum, count) => sum + count, 0);
-    sendEvent('success', `Tally master refresh completed for ${job.company}: ${total} records checked.`);
+    sendEvent('success', `Tally master refresh completed for ${job.company}: ${total} records received, ${result.recordsSaved} new records saved, ${result.recordsUpdated} existing records updated.`);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Tally master synchronization failed.';
     try {
