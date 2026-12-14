@@ -19,6 +19,7 @@ import { formatINR, useMembership } from "@/lib/company";
 import { APP_NAME } from "@/lib/app-config";
 import { MasterResolutionPanel, type MasterResolution } from "@/components/tally/master-resolution";
 import { rankTallyMasterMatches } from "@/lib/tally/master-matching";
+import { isCurrentTallyMasterSnapshot } from "@/lib/tally/master-search";
 
 export const Route = createFileRoute("/_authenticated/purchases/$purchaseId")({
   head: () => ({
@@ -117,24 +118,69 @@ function PurchaseDetail() {
       return data ?? [];
     },
   });
-  const tallyStockItemsQ = useQuery({
-    queryKey: ["tally-stock-options", companyId], enabled: !!companyId,
+  const tallySourceQ = useQuery({
+    queryKey: ["tally-selected-master-source", companyId],
+    enabled: !!companyId,
+    staleTime: 10_000,
     queryFn: async () => {
-      if (!companyId) return [];
-      const { data, error } = await supabase.from("tally_stock_items").select("name, base_unit, parent_group, hsn_code, gst_rate")
-        .eq("company_id", companyId).eq("is_active", true).order("name").limit(1000);
-      if (error) throw error;
-      return (data ?? []).map((row) => ({ ...row, gst_rate: row.gst_rate == null ? null : Number(row.gst_rate) }));
+      if (!companyId) return { selectedCompanyName: null, hasCurrentSnapshot: false };
+      const [settings, lastSuccessful] = await Promise.all([
+        supabase.from("tally_settings").select("tally_company_name").eq("company_id", companyId).maybeSingle(),
+        supabase.from("tally_master_sync_runs").select("source_company")
+          .eq("company_id", companyId).eq("status", "COMPLETED")
+          .order("completed_at", { ascending: false }).limit(1).maybeSingle(),
+      ]);
+      if (settings.error) console.error("Could not read the selected Tally company", settings.error);
+      if (lastSuccessful.error) console.error("Could not verify the last successful Tally master sync", lastSuccessful.error);
+      if (settings.error) throw settings.error;
+      if (lastSuccessful.error) throw lastSuccessful.error;
+      const selectedCompanyName = settings.data?.tally_company_name?.trim() || null;
+      const syncedCompanyName = lastSuccessful.data?.source_company?.trim() || null;
+      return {
+        selectedCompanyName,
+        hasCurrentSnapshot: isCurrentTallyMasterSnapshot(selectedCompanyName, syncedCompanyName),
+      };
     },
   });
-  const tallyLedgersQ = useQuery({
-    queryKey: ["tally-ledger-options", companyId], enabled: !!companyId,
+  const mappedStockNames = [...new Set((q.data?.items ?? []).flatMap((item) => {
+    const product = item.products as { tally_stock_item_name: string | null } | null;
+    return product?.tally_stock_item_name ? [product.tally_stock_item_name] : [];
+  }))];
+  const tallyStockItemsQ = useQuery({
+    queryKey: ["tally-stock-options", companyId, mappedStockNames], enabled: !!companyId && !!q.data && tallySourceQ.isSuccess,
     queryFn: async () => {
       if (!companyId) return [];
+      if (!tallySourceQ.data?.hasCurrentSnapshot) return [];
+      const { data, error } = await supabase.from("tally_stock_items").select("name, base_unit, parent_group, hsn_code, gst_rate")
+        .eq("company_id", companyId).eq("is_active", true).order("name").limit(200);
+      if (error) { console.error("Could not load active Tally Stock Items", error); throw error; }
+      const merged = new Map((data ?? []).map((row) => [row.name, row]));
+      if (mappedStockNames.length) {
+        const mapped = await supabase.from("tally_stock_items").select("name, base_unit, parent_group, hsn_code, gst_rate")
+          .eq("company_id", companyId).eq("is_active", true).in("name", mappedStockNames);
+        if (mapped.error) { console.error("Could not validate saved Tally Stock Item mappings", mapped.error); throw mapped.error; }
+        for (const row of mapped.data ?? []) merged.set(row.name, row);
+      }
+      return [...merged.values()].map((row) => ({ ...row, gst_rate: row.gst_rate == null ? null : Number(row.gst_rate) }));
+    },
+  });
+  const selectedSupplierLedgerName = suppliersQ.data?.find((row) => row.id === q.data?.inv.supplier_id)?.tally_ledger_name ?? null;
+  const tallyLedgersQ = useQuery({
+    queryKey: ["tally-ledger-options", companyId, selectedSupplierLedgerName], enabled: !!companyId && !!q.data && !!suppliersQ.data && tallySourceQ.isSuccess,
+    queryFn: async () => {
+      if (!companyId) return [];
+      if (!tallySourceQ.data?.hasCurrentSnapshot) return [];
       const { data, error } = await supabase.from("tally_ledgers").select("name, parent_group, gstin")
-        .eq("company_id", companyId).eq("is_active", true).order("name").limit(1000);
-      if (error) throw error;
-      return data ?? [];
+        .eq("company_id", companyId).eq("is_active", true).order("name").limit(200);
+      if (error) { console.error("Could not load active Tally Ledgers", error); throw error; }
+      const merged = new Map((data ?? []).map((row) => [row.name, row]));
+      if (selectedSupplierLedgerName) {
+        const mapped = await supabase.from("tally_ledgers").select("name, parent_group, gstin")
+          .eq("company_id", companyId).eq("is_active", true).eq("name", selectedSupplierLedgerName).maybeSingle();
+        if (mapped.error) { console.error("Could not validate the saved Tally Ledger mapping", mapped.error); throw mapped.error; }
+        if (mapped.data) merged.set(mapped.data.name, mapped.data);
+      }
+      return [...merged.values()];
     },
   });
 
@@ -153,8 +199,8 @@ function PurchaseDetail() {
     if (error) toast.error(error.message); else { toast.success("Purchase cancelled."); refresh(); }
   }
 
-  if (q.isLoading || !q.data) return <p className="text-sm text-muted-foreground">Loading…</p>;
-  if (q.error) return <Alert variant="destructive"><AlertTitle>Couldn't load this purchase</AlertTitle></Alert>;
+  if (q.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (q.error || !q.data) return <Alert variant="destructive"><AlertTitle>Couldn't load this purchase</AlertTitle></Alert>;
   const { inv, items, files, moves, audit, lastError, tallyQueue } = q.data;
   const ex = inv.extraction as unknown as Ex;
   const editable = canWrite && EDITABLE.includes(inv.status);
@@ -204,6 +250,8 @@ function PurchaseDetail() {
     extracted: { supplier_name: (ex?.ai?.["supplier_name"]?.value as string | null) ?? null, gstin: ex?.supplier_gstin ?? null },
     supplierHint: ex?.supplier_match ? { supplier_id: ex.supplier_match.supplier_id, name: ex.supplier_match.name, method: ex.supplier_match.method } : null,
   } : null;
+  const tallyMasterQueryError = tallySourceQ.error || tallyStockItemsQ.error || tallyLedgersQ.error;
+  const tallyMasterOptionsReady = tallySourceQ.isSuccess && tallyStockItemsQ.data !== undefined && tallyLedgersQ.data !== undefined;
 
   return (
     <div className="space-y-6">
@@ -252,9 +300,31 @@ function PurchaseDetail() {
 
       <div className="grid gap-6 2xl:grid-cols-[1fr_320px]">
         <div className="min-w-0">
-          {!running && editable && init && suppliersQ.data && productsQ.data && tallyStockItemsQ.data && tallyLedgersQ.data ? (
+          {editable && tallySourceQ.data && !tallySourceQ.data.hasCurrentSnapshot && (
+            <Alert className="mb-4">
+              <AlertTitle>No verified Tally master snapshot for the selected company</AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center gap-2">
+                {tallySourceQ.data.selectedCompanyName
+                  ? `Sync Tally Data for ${tallySourceQ.data.selectedCompanyName} before choosing Stock Items or Ledgers.`
+                  : "Select a TallyPrime company and synchronize its masters before choosing Stock Items or Ledgers."}
+                <Link to="/tally" className="font-medium text-primary underline">Open Tally Data</Link>
+              </AlertDescription>
+            </Alert>
+          )}
+          {editable && tallyMasterQueryError && (
+            <Alert variant="destructive" className="mb-4">
+              <AlertTitle>Could not load Tally master data</AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center gap-2">
+                The current Tally company or saved master mappings could not be verified. The error was recorded in the browser log.
+                <Button type="button" size="sm" variant="outline" onClick={() => { void Promise.all([tallySourceQ.refetch(), tallyStockItemsQ.refetch(), tallyLedgersQ.refetch()]); }}>Retry</Button>
+              </AlertDescription>
+            </Alert>
+          )}
+          {!running && editable && init && suppliersQ.data && productsQ.data && tallyMasterOptionsReady && !tallyMasterQueryError ? (
             <VerifyEditor key={inv.updated_at} init={init} suppliers={suppliersQ.data} products={productsQ.data.map((p) => ({ ...p, current_stock: Number(p.current_stock) }))}
-              tallyStockItems={tallyStockItemsQ.data} tallyLedgers={tallyLedgersQ.data}
+              tallyStockItems={tallyStockItemsQ.data ?? []} tallyLedgers={tallyLedgersQ.data ?? []}
+              selectedTallyCompany={tallySourceQ.data?.selectedCompanyName ?? null}
+              hasSelectedTallySnapshot={tallySourceQ.data?.hasCurrentSnapshot ?? false}
               onSaved={refresh} onSupplierCreated={() => suppliersQ.refetch()} onProductCreated={() => productsQ.refetch()} />
           ) : !editable ? (
             <div className="space-y-6">
@@ -283,7 +353,7 @@ function PurchaseDetail() {
                 <div className="flex justify-between border-t pt-1 font-semibold"><span>Grand Total</span><span className="tabular-nums">{formatINR(Number(inv.grand_total))}</span></div>
               </section>
             </div>
-          ) : <p className="text-sm text-muted-foreground">Loading…</p>}
+          ) : tallyMasterQueryError ? null : <p className="text-sm text-muted-foreground">Loading…</p>}
         </div>
 
         <aside className="space-y-6">

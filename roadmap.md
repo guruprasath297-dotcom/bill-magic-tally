@@ -14,6 +14,7 @@
 - [x] Replace automatic missing-master creation with user-approved Stock Item and Ledger resolution, company-scoped standard-ledger mapping, pending queue state, and preserved idempotency
 - [x] Update Stock Item approval to four fields, verify the Tally company unit and safe default group, map HSN/description, and resume the same purchase; test Bridge recovery
 - [x] Implement authenticated Tally master synchronization, selectable Tally company, searchable data, persistent bill-to-master matching, and safe periodic reconciliation
+- [x] Connect Purchase Stock Item and Ledger selectors to the verified selected-company snapshot with complete paginated search, visible master details, and safe empty/error states
 - [x] Package portable Windows x64 Bridge 1.0.9 with Tally master synchronization
 - [x] Package portable Windows x64 Bridge 1.1.0 with corrected incremental and full master sync
 - [x] Fix Tally master export validation and expose per-type sync status, freshness, and database write counts without treating cached totals as current

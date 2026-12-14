@@ -44,9 +44,10 @@ function Verify({ show }: { show: boolean }) {
   return show ? <span className="ml-1 inline-flex items-center gap-0.5 whitespace-nowrap rounded bg-destructive/10 px-1 text-[10px] font-medium text-destructive"><AlertTriangle className="h-3 w-3" />Verify</span> : null;
 }
 
-export function VerifyEditor({ init, suppliers, products, tallyStockItems, tallyLedgers, onSaved, onSupplierCreated, onProductCreated }: {
+export function VerifyEditor({ init, suppliers, products, tallyStockItems, tallyLedgers, selectedTallyCompany, hasSelectedTallySnapshot, onSaved, onSupplierCreated, onProductCreated }: {
   init: EditorInit; suppliers: { id: string; name: string; gstin: string | null; tally_ledger_name: string | null }[]; products: ProductOpt[];
   tallyStockItems: TallyMasterPickerOption[]; tallyLedgers: TallyMasterPickerOption[];
+  selectedTallyCompany: string | null; hasSelectedTallySnapshot: boolean;
   onSaved: () => void; onSupplierCreated: () => Promise<unknown>; onProductCreated: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
@@ -197,7 +198,7 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
           </p>
           <div className="mt-2 space-y-1">
             <Label className="text-xs">Tally Ledger</Label>
-            <TallyMasterPicker options={tallyLedgers} selectedName={h.tally_ledger_name} placeholder="Select Tally Ledger" searchPlaceholder="Search Tally Ledgers…" onSelect={(name) => { setH({ ...h, tally_ledger_name: name, stale_tally_ledger_name: null }); setDirty(true); }} />
+            <TallyMasterPicker companyId={init.companyId} masterType="LEDGER" selectedCompanyName={selectedTallyCompany} hasSelectedCompanySnapshot={hasSelectedTallySnapshot} options={tallyLedgers} selectedName={h.tally_ledger_name} placeholder="Select Tally Ledger" searchPlaceholder="Search Tally Ledgers…" onSelect={(name) => { setH({ ...h, tally_ledger_name: name, stale_tally_ledger_name: null }); setDirty(true); }} />
             {h.stale_tally_ledger_name && <p className="text-xs text-destructive">Previous mapping “{h.stale_tally_ledger_name}” is no longer active in Tally. Choose a current Ledger.</p>}
             {(() => {
               const source = suppliers.find((supplier) => supplier.id === h.supplier_id)?.name ?? init.extracted.supplier_name;
@@ -279,7 +280,7 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
                       </div>
                       <div className="mt-2 space-y-1">
                         <Label className="text-xs">Tally Stock Item</Label>
-                        <TallyMasterPicker options={tallyStockItems} selectedName={r.tally_stock_item_name} placeholder="Select Tally Stock Item" searchPlaceholder="Search Tally Stock Items…" onSelect={(name) => setRow(r.key, { tally_stock_item_name: name, previous_tally_stock_item_name: null }, "tally_stock_item_name", false)} />
+                        <TallyMasterPicker companyId={init.companyId} masterType="STOCK_ITEM" selectedCompanyName={selectedTallyCompany} hasSelectedCompanySnapshot={hasSelectedTallySnapshot} options={tallyStockItems} selectedName={r.tally_stock_item_name} placeholder="Select Tally Stock Item" searchPlaceholder="Search Tally Stock Items…" onSelect={(name) => setRow(r.key, { tally_stock_item_name: name, previous_tally_stock_item_name: null }, "tally_stock_item_name", false)} />
                         {r.previous_tally_stock_item_name && <p className="text-xs text-destructive">Previous mapping “{r.previous_tally_stock_item_name}” is no longer active in Tally. Choose a current Stock Item.</p>}
                         {(() => {
                           const match = rankTallyMasterMatches(r.raw_product_name ?? r.product_name, tallyStockItems, 1).suggestions[0];
@@ -357,7 +358,7 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <p className="text-xs text-muted-foreground">Values marked <Badge variant="outline" className="px-1 text-[10px] text-destructive">⚠ Verify</Badge> were read with low confidence. Editing a value clears its mark. <Link to="/purchases" className="underline">Back to purchases</Link></p>
+      <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground"><span>Values marked</span><Badge variant="outline" className="px-1 text-[10px] text-destructive">⚠ Verify</Badge><span>were read with low confidence. Editing a value clears its mark.</span><Link to="/purchases" className="underline">Back to purchases</Link></div>
     </div>
   );
 }
