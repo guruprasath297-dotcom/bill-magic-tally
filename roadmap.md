@@ -19,4 +19,5 @@
 - [x] Package portable Windows x64 Bridge 1.1.0 with corrected incremental and full master sync
 - [x] Fix Tally master export validation and expose per-type sync status, freshness, and database write counts without treating cached totals as current
 - [x] Diagnose Tally purchase import responses, preserve raw replies, guard uncertain retries against duplicates, and package portable Windows x64 Bridge 1.1.1
+- [ ] Apply the user's Purchase A/C selection as the selected Tally company's purchase-ledger mapping
 - [ ] Verify master sync and purchase flow against the user's live TallyPrime company (requires the user's Windows PC and TallyPrime)
