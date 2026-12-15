@@ -17,6 +17,7 @@ export function TallyMasterPicker({
   hasSelectedCompanySnapshot,
   options,
   selectedName,
+  parentGroup,
   placeholder,
   searchPlaceholder,
   onSelect,
@@ -27,9 +28,10 @@ export function TallyMasterPicker({
   hasSelectedCompanySnapshot: boolean;
   options: TallyMasterPickerOption[];
   selectedName: string | null;
+  parentGroup?: string;
   placeholder: string;
   searchPlaceholder: string;
-  onSelect: (name: string | null) => void;
+  onSelect: (name: string | null, option?: TallyMasterPickerOption) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -42,15 +44,17 @@ export function TallyMasterPicker({
   }, [search]);
 
   const query = useInfiniteQuery({
-    queryKey: ["tally-master-picker", companyId, masterType, selectedCompanyName, debouncedSearch],
+    queryKey: ["tally-master-picker", companyId, masterType, parentGroup ?? null, selectedCompanyName, debouncedSearch],
     enabled: open && hasSelectedCompanySnapshot,
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => fetchTallyMasterPage(companyId, masterType, debouncedSearch, pageParam),
+    queryFn: ({ pageParam }) => fetchTallyMasterPage(companyId, masterType, debouncedSearch, pageParam, parentGroup),
     getNextPageParam: (lastPage, pages) => getNextTallyMasterPage(lastPage, pages),
   });
   const pages = query.data?.pages ?? [];
   const remoteOptions = useMemo(() => pages.flatMap((page) => page.options), [pages]);
-  const localSuggestions = hasSelectedCompanySnapshot ? options : [];
+  const localSuggestions = hasSelectedCompanySnapshot
+    ? parentGroup ? options.filter((option) => option.parent_group?.trim().toLocaleLowerCase() === parentGroup.toLocaleLowerCase()) : options
+    : [];
   const filtered = useMemo(
     () => getTallyMasterMatches(debouncedSearch, localSuggestions, remoteOptions),
     [debouncedSearch, localSuggestions, remoteOptions],
@@ -61,7 +65,7 @@ export function TallyMasterPicker({
     ? selectedDetails
     : options.find((option) => option.name === selectedName) ?? remoteOptions.find((option) => option.name === selectedName) ?? null;
   const selectedMetadata = selectedOption ? getMasterDetails(selectedOption, masterType) : null;
-  const masterLabel = masterType === "STOCK_ITEM" ? "Stock Items" : "Ledgers";
+  const masterLabel = masterType === "STOCK_ITEM" ? "Stock Items" : parentGroup ? `${parentGroup} Ledgers` : "Ledgers";
 
   return (
     <div className="flex min-w-0 items-center gap-1">
@@ -106,7 +110,7 @@ export function TallyMasterPicker({
                 {!searching && filtered.length > 0 && (
                   <CommandGroup>
                     {filtered.map((option) => (
-                      <CommandItem key={option.name} value={option.name} onSelect={() => { onSelect(option.name); setSelectedDetails(option); setOpen(false); setSearch(""); }}>
+                      <CommandItem key={option.name} value={option.name} onSelect={() => { onSelect(option.name, option); setSelectedDetails(option); setOpen(false); setSearch(""); }}>
                         <Check className={`mr-2 h-4 w-4 ${selectedName === option.name ? "opacity-100" : "opacity-0"}`} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate">{option.name}</span>

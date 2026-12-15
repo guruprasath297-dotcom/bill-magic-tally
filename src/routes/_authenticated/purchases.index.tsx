@@ -39,24 +39,43 @@ function Purchases() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { data: m } = useMembership();
+  const companyId = m?.company?.id;
   const canWrite = !!m?.roles.some((r) => r !== "VIEWER");
   const [f, setFRaw] = useState({ from: "", to: "", supplier: ALL, status: ALL, tally: ALL, search: "" });
   const [page, setPage] = useState(0);
   const setF = (v: typeof f) => { setFRaw(v); setPage(0); };
 
-  const suppliers = useQuery({ queryKey: ["supplier-options"], queryFn: async () => (await supabase.from("suppliers").select("id, name, gstin").eq("active", true).order("name")).data ?? [] });
+  const suppliers = useQuery({
+    queryKey: ["purchase-supplier-filter-options", companyId],
+    enabled: !!companyId,
+    queryFn: async () => {
+      if (!companyId) return [];
+      const [local, tally] = await Promise.all([
+        supabase.from("suppliers").select("id, name").eq("company_id", companyId).eq("active", true).order("name"),
+        supabase.from("purchase_invoices").select("tally_supplier_ledger_name").eq("company_id", companyId).not("tally_supplier_ledger_name", "is", null).order("tally_supplier_ledger_name").limit(1000),
+      ]);
+      if (local.error) throw local.error;
+      if (tally.error) throw tally.error;
+      const localOptions = (local.data ?? []).map((supplier) => ({ v: `supplier:${supplier.id}`, l: supplier.name }));
+      const tallyNames = [...new Set((tally.data ?? []).flatMap((row) => row.tally_supplier_ledger_name ? [row.tally_supplier_ledger_name] : []))];
+      const tallyOptions = tallyNames.map((name) => ({ v: `ledger:${name}`, l: `${name} · Tally` }));
+      return [...localOptions, ...tallyOptions];
+    },
+  });
   const { data, isLoading } = useQuery({
     queryKey: ["purchases", f, page],
     placeholderData: keepPreviousData,
     queryFn: async () => {
       let q = supabase.from("purchase_invoices")
-        .select("id, invoice_number, invoice_date, created_at, grand_total, status, tally_status, suppliers(name), purchase_items(count)", { count: "exact" })
+        .select("id, invoice_number, invoice_date, tally_supplier_ledger_name, created_at, grand_total, status, tally_status, suppliers(name), purchase_items(count)", { count: "exact" })
         .order("invoice_date", { ascending: false, nullsFirst: true }).order("created_at", { ascending: false }).range(page * PAGE, page * PAGE + PAGE - 1);
       const term = f.search.trim().replace(/[%,()]/g, "");
       if (term) q = q.ilike("invoice_number", `%${term}%`);
       if (f.from) q = q.gte("invoice_date", f.from);
       if (f.to) q = q.lte("invoice_date", f.to);
-      if (f.supplier !== ALL) q = q.eq("supplier_id", f.supplier);
+      if (f.supplier.startsWith("ledger:")) q = q.eq("tally_supplier_ledger_name", f.supplier.slice("ledger:".length));
+      else if (f.supplier.startsWith("supplier:")) q = q.eq("supplier_id", f.supplier.slice("supplier:".length));
+      else if (f.supplier !== ALL) q = q.eq("supplier_id", f.supplier);
       if (f.status !== ALL) q = q.eq("status", f.status);
       if (f.tally !== ALL) q = q.eq("tally_status", f.tally);
       const { data, error, count } = await q;
@@ -89,7 +108,7 @@ function Purchases() {
         <div><Label className="text-xs">Invoice no</Label><Input className="mt-1 w-full sm:w-40" placeholder="Search…" value={f.search} onChange={(e) => setF({ ...f, search: e.target.value })} /></div>
         <div><Label className="text-xs">From</Label><Input type="date" className="mt-1" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></div>
         <div><Label className="text-xs">To</Label><Input type="date" className="mt-1" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></div>
-        {sel("Supplier", "supplier", (suppliers.data ?? []).map((s) => ({ v: s.id, l: s.name })))}
+        {sel("Supplier", "supplier", suppliers.data ?? [])}
         {sel("Status", "status", STATUSES.map((s) => ({ v: s, l: s.replace(/_/g, " ") })))}
         {sel("Tally status", "tally", TALLY.map((s) => ({ v: s, l: tallyLabel(s) })))}
         {filtered && <Button variant="ghost" onClick={() => setF({ from: "", to: "", supplier: ALL, status: ALL, tally: ALL, search: "" })}>Clear</Button>}
@@ -107,7 +126,7 @@ function Purchases() {
                   <TableRow key={p.id}>
                     <TableCell>{p.invoice_date ?? <span className="text-muted-foreground">—</span>}</TableCell>
                     <TableCell>{p.invoice_number ?? "—"}</TableCell>
-                    <TableCell>{(p.suppliers as { name: string } | null)?.name ?? "—"}</TableCell>
+                    <TableCell>{p.tally_supplier_ledger_name ?? (p.suppliers as { name: string } | null)?.name ?? "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">{(p.purchase_items as unknown as { count: number }[])?.[0]?.count ?? 0}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatINR(Number(p.grand_total))}</TableCell>
                     <TableCell><Badge variant={p.status === "CONFIRMED" ? "default" : p.status === "AI_PROCESSING_FAILED" || p.status === "CANCELLED" ? "destructive" : "secondary"}>{p.status.replace(/_/g, " ")}</Badge></TableCell>

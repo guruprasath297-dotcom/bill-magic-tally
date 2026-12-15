@@ -1,6 +1,9 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { buildPurchaseVoucher, DEFAULT_LEDGERS } from "./voucherBuilder.ts";
+import { toTallyJson } from "./json.ts";
+import { toTallyJsonEx } from "./jsonex.ts";
+import { toTallyXml } from "./xml.ts";
 import type { TallyPurchaseInput } from "./types.ts";
 
 const purchase: TallyPurchaseInput = {
@@ -18,4 +21,16 @@ test("company ledger mapping changes the selected GST Ledger without changing th
   assert.equal(voucher.ledgerEntries.find((entry) => entry.ledgerName === "GST Input - Central")?.amount, -9);
   assert.equal(voucher.ledgerEntries.some((entry) => entry.ledgerName === DEFAULT_LEDGERS.cgst), false);
   assert.equal(voucher.partyLedgerName, "Supplier A");
+});
+
+test("XML, JSON, and JSONEx preserve the selected existing Tally supplier Ledger", () => {
+  const voucher = buildPurchaseVoucher({
+    ...purchase,
+    supplier: { name: "PurchaseFlow Supplier Name", ledgerName: "VIJAYA MARKETING", gstin: "33AAABC1234D1Z5" },
+  });
+  assert.equal(voucher.partyLedgerName, "VIJAYA MARKETING");
+  assert.equal(voucher.ledgerEntries[0]?.ledgerName, "VIJAYA MARKETING");
+  assert.match(toTallyXml(voucher, "THAMARAI STORE"), /<PARTYLEDGERNAME>VIJAYA MARKETING<\/PARTYLEDGERNAME>/);
+  assert.equal(toTallyJson(voucher, "THAMARAI STORE").tallymessage[0]?.partyledgername, "VIJAYA MARKETING");
+  assert.equal(toTallyJsonEx(voucher, "THAMARAI STORE").body.data.tallymessage[0]?.voucher.partyledgername, "VIJAYA MARKETING");
 });

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { applyTallyStockUnitMappings, resolveTallyUnit } from "./load.ts";
+import { applyTallyStockUnitMappings, resolveTallySupplier, resolveTallyUnit } from "./load.ts";
 import type { TallyPurchaseInput } from "./types.ts";
 
 test("uses the product's Tally unit first, then the captured purchase-line unit", () => {
@@ -26,4 +26,11 @@ test("uses the verified company Tally unit for a cached Stock Item without chang
   assert.equal(item?.quantity, 2);
   assert.equal(item?.taxableAmount, 60);
   assert.equal(adjusted.purchaseId, "purchase-1");
+});
+
+test("posts to the selected Tally supplier Ledger before any linked PurchaseFlow display name", () => {
+  assert.deepEqual(
+    resolveTallySupplier("VIJAYA MARKETING", null, { name: "Vijaya Local Name", gstin: "33AAABC1234D1Z5", tally_ledger_name: "Old Ledger" }),
+    { name: "VIJAYA MARKETING", ledgerName: "VIJAYA MARKETING", gstin: "33AAABC1234D1Z5" },
+  );
 });

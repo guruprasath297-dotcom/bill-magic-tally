@@ -27,7 +27,7 @@ export const Route = createFileRoute("/_authenticated/products/$productId")({
   component: ProductDetail,
 });
 
-type PurchaseLine = { id: string; quantity: number; rate: number; total_amount: number; purchase_invoices: { invoice_number: string | null; invoice_date: string | null; suppliers: { name: string } | null } | null };
+type PurchaseLine = { id: string; quantity: number; rate: number; total_amount: number; purchase_invoices: { invoice_number: string | null; invoice_date: string | null; tally_supplier_ledger_name: string | null; suppliers: { name: string } | null } | null };
 
 function ProductDetail() {
   const { productId } = Route.useParams();
@@ -39,7 +39,7 @@ function ProductDetail() {
       const [p, mv, items] = await Promise.all([
         supabase.from("products").select("*").eq("id", productId).maybeSingle(),
         supabase.from("stock_movements").select("id, movement_type, quantity, balance_before, balance_after, created_at").eq("product_id", productId).order("created_at", { ascending: false }).limit(10),
-        supabase.from("purchase_items").select("id, quantity, rate, total_amount, purchase_invoices(invoice_number, invoice_date, suppliers(name))").eq("product_id", productId).order("created_at", { ascending: false }).limit(10),
+        supabase.from("purchase_items").select("id, quantity, rate, total_amount, purchase_invoices(invoice_number, invoice_date, tally_supplier_ledger_name, suppliers(name))").eq("product_id", productId).order("created_at", { ascending: false }).limit(10),
       ]);
       if (p.error) throw p.error;
       if (mv.error) throw mv.error;
@@ -109,7 +109,7 @@ function ProductDetail() {
             <Table>
               <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Invoice</TableHead><TableHead>Supplier</TableHead><TableHead className="text-right">Qty</TableHead><TableHead className="text-right">Rate</TableHead><TableHead className="text-right">Total</TableHead></TableRow></TableHeader>
               <TableBody>{purchases.map((l) => (
-                <TableRow key={l.id}><TableCell>{l.purchase_invoices?.invoice_date ?? "—"}</TableCell><TableCell>{l.purchase_invoices?.invoice_number ?? "—"}</TableCell><TableCell>{l.purchase_invoices?.suppliers?.name ?? "—"}</TableCell><TableCell className="text-right tabular-nums">{Number(l.quantity)}</TableCell><TableCell className="text-right tabular-nums">{formatINR(Number(l.rate))}</TableCell><TableCell className="text-right tabular-nums">{formatINR(Number(l.total_amount))}</TableCell></TableRow>
+                <TableRow key={l.id}><TableCell>{l.purchase_invoices?.invoice_date ?? "—"}</TableCell><TableCell>{l.purchase_invoices?.invoice_number ?? "—"}</TableCell><TableCell>{l.purchase_invoices?.tally_supplier_ledger_name ?? l.purchase_invoices?.suppliers?.name ?? "—"}</TableCell><TableCell className="text-right tabular-nums">{Number(l.quantity)}</TableCell><TableCell className="text-right tabular-nums">{formatINR(Number(l.rate))}</TableCell><TableCell className="text-right tabular-nums">{formatINR(Number(l.total_amount))}</TableCell></TableRow>
               ))}</TableBody>
             </Table>
           </div>

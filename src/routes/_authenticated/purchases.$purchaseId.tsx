@@ -20,6 +20,7 @@ import { APP_NAME } from "@/lib/app-config";
 import { MasterResolutionPanel, type MasterResolution } from "@/components/tally/master-resolution";
 import { rankTallyMasterMatches } from "@/lib/tally/master-matching";
 import { isCurrentTallyMasterSnapshot } from "@/lib/tally/master-search";
+import { findLinkedPurchaseFlowSupplier } from "@/lib/tally/supplier-matching";
 
 export const Route = createFileRoute("/_authenticated/purchases/$purchaseId")({
   head: () => ({
@@ -41,7 +42,7 @@ const ACTION_LABEL: Record<string, string> = {
   PURCHASE_CONFIRMED: "Purchase confirmed", STOCK_UPDATED: "Stock updated", PURCHASE_CANCELLED: "Purchase cancelled",
 };
 type F = { value: string | number | null; confidence: number };
-type Ex = { ai?: Record<string, F> & { tax_type?: TaxType; totals?: Record<string, F> }; supplier_match?: { supplier_id: string | null; name: string | null; method: string }; supplier_gstin?: string | null } | null;
+type Ex = { ai?: Record<string, F> & { tax_type?: TaxType; totals?: Record<string, F> }; supplier_match?: { supplier_id: string | null; name: string | null; method: string; status?: string; tally_ledger_name?: string | null; tally_supplier_gstin?: string | null }; supplier_gstin?: string | null } | null;
 
 function readMasterResolution(value: unknown): MasterResolution | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -105,7 +106,7 @@ function PurchaseDetail() {
   const suppliersQ = useQuery({
     queryKey: ["supplier-options", companyId], enabled: !!companyId,
     queryFn: async () => {
-      const { data, error } = await supabase.from("suppliers").select("id, name, gstin, tally_ledger_name").eq("active", true).order("name");
+      const { data, error } = await supabase.from("suppliers").select("id, name, gstin, tally_ledger_name, phone, email, address, state").eq("active", true).order("name");
       if (error) throw error;
       return data ?? [];
     },
@@ -123,22 +124,28 @@ function PurchaseDetail() {
     enabled: !!companyId,
     staleTime: 10_000,
     queryFn: async () => {
-      if (!companyId) return { selectedCompanyName: null, hasCurrentSnapshot: false };
-      const [settings, lastSuccessful] = await Promise.all([
+      if (!companyId) return { selectedCompanyName: null, hasCurrentSnapshot: false, lastSuccessfulAt: null, latestSyncStatus: null, latestSyncError: null };
+      const [settings, lastSuccessful, latestRun] = await Promise.all([
         supabase.from("tally_settings").select("tally_company_name").eq("company_id", companyId).maybeSingle(),
-        supabase.from("tally_master_sync_runs").select("source_company")
+        supabase.from("tally_master_sync_runs").select("source_company, completed_at")
           .eq("company_id", companyId).eq("status", "COMPLETED")
           .order("completed_at", { ascending: false }).limit(1).maybeSingle(),
+        supabase.from("tally_master_sync_runs").select("status, error_message")
+          .eq("company_id", companyId).order("started_at", { ascending: false }).limit(1).maybeSingle(),
       ]);
       if (settings.error) console.error("Could not read the selected Tally company", settings.error);
       if (lastSuccessful.error) console.error("Could not verify the last successful Tally master sync", lastSuccessful.error);
       if (settings.error) throw settings.error;
       if (lastSuccessful.error) throw lastSuccessful.error;
+      if (latestRun.error) throw latestRun.error;
       const selectedCompanyName = settings.data?.tally_company_name?.trim() || null;
       const syncedCompanyName = lastSuccessful.data?.source_company?.trim() || null;
       return {
         selectedCompanyName,
         hasCurrentSnapshot: isCurrentTallyMasterSnapshot(selectedCompanyName, syncedCompanyName),
+        lastSuccessfulAt: lastSuccessful.data?.completed_at ?? null,
+        latestSyncStatus: latestRun.data?.status ?? null,
+        latestSyncError: latestRun.data?.error_message ?? null,
       };
     },
   });
@@ -164,19 +171,22 @@ function PurchaseDetail() {
       return [...merged.values()].map((row) => ({ ...row, gst_rate: row.gst_rate == null ? null : Number(row.gst_rate) }));
     },
   });
-  const selectedSupplierLedgerName = suppliersQ.data?.find((row) => row.id === q.data?.inv.supplier_id)?.tally_ledger_name ?? null;
+  const queryExtraction = q.data?.inv.extraction as unknown as Ex;
+  const selectedSupplierLedgerName = q.data?.inv.tally_supplier_ledger_name
+    ?? queryExtraction?.supplier_match?.tally_ledger_name
+    ?? null;
   const tallyLedgersQ = useQuery({
     queryKey: ["tally-ledger-options", companyId, selectedSupplierLedgerName], enabled: !!companyId && !!q.data && !!suppliersQ.data && tallySourceQ.isSuccess,
     queryFn: async () => {
       if (!companyId) return [];
       if (!tallySourceQ.data?.hasCurrentSnapshot) return [];
       const { data, error } = await supabase.from("tally_ledgers").select("name, parent_group, gstin")
-        .eq("company_id", companyId).eq("is_active", true).order("name").limit(200);
+        .eq("company_id", companyId).eq("is_active", true).ilike("parent_group", "SUNDRY CREDITORS").order("name").limit(200);
       if (error) { console.error("Could not load active Tally Ledgers", error); throw error; }
       const merged = new Map((data ?? []).map((row) => [row.name, row]));
       if (selectedSupplierLedgerName) {
         const mapped = await supabase.from("tally_ledgers").select("name, parent_group, gstin")
-          .eq("company_id", companyId).eq("is_active", true).eq("name", selectedSupplierLedgerName).maybeSingle();
+          .eq("company_id", companyId).eq("is_active", true).ilike("parent_group", "SUNDRY CREDITORS").eq("name", selectedSupplierLedgerName).maybeSingle();
         if (mapped.error) { console.error("Could not validate the saved Tally Ledger mapping", mapped.error); throw mapped.error; }
         if (mapped.data) merged.set(mapped.data.name, mapped.data);
       }
@@ -210,19 +220,19 @@ function PurchaseDetail() {
     ? items.find((item) => item.product_id === masterResolution.source_id) ?? null
     : null;
   const sourceProduct = sourceItem?.products as { unit: string | null; hsn: string | null; gst_percent: number } | null;
-  const supplierDetails = inv.suppliers as { name: string; gstin: string | null; address: string | null; state: string | null; phone: string | null } | null;
+  const supplierDetails = inv.suppliers as { name: string; gstin: string | null; address: string | null; state: string | null; phone: string | null; email?: string | null } | null;
 
-  const savedLedgerName = suppliersQ.data?.find((row) => row.id === inv.supplier_id)?.tally_ledger_name ?? null;
+  const savedLedgerName = inv.tally_supplier_ledger_name
+    ?? ex?.supplier_match?.tally_ledger_name
+    ?? null;
   const activeTallyLedger = tallyLedgersQ.data?.find((row) => row.name === savedLedgerName) ?? null;
-  const exactTallyLedger = rankTallyMasterMatches(
-    (ex?.ai?.["supplier_name"]?.value as string | null) ?? supplier?.name ?? null,
-    tallyLedgersQ.data ?? [],
-  ).exact;
+  const linkedSupplier = activeTallyLedger ? findLinkedPurchaseFlowSupplier(activeTallyLedger, suppliersQ.data ?? []) : null;
   const init: EditorInit | null = m?.company ? {
     companyId: m.company.id, purchaseId,
     header: {
-      supplier_id: inv.supplier_id,
-      tally_ledger_name: activeTallyLedger?.name ?? exactTallyLedger?.name ?? null,
+      supplier_id: linkedSupplier?.id ?? null,
+      tally_ledger_name: activeTallyLedger?.name ?? null,
+      tally_supplier_gstin: inv.tally_supplier_gstin ?? activeTallyLedger?.gstin ?? null,
       stale_tally_ledger_name: savedLedgerName && !activeTallyLedger ? savedLedgerName : null,
       invoice_number: inv.invoice_number ?? "", invoice_date: inv.invoice_date ?? "", due_date: inv.due_date ?? "",
       tax_type: ex?.ai?.tax_type ?? (Number(inv.igst) > 0 ? "IGST" : "CGST_SGST"),
@@ -248,7 +258,12 @@ function PurchaseDetail() {
       ...Object.entries(ex?.ai?.totals ?? {}).map(([k, f]) => [`t.${k}`, f.confidence]),
     ]),
     extracted: { supplier_name: (ex?.ai?.["supplier_name"]?.value as string | null) ?? null, gstin: ex?.supplier_gstin ?? null },
-    supplierHint: ex?.supplier_match ? { supplier_id: ex.supplier_match.supplier_id, name: ex.supplier_match.name, method: ex.supplier_match.method } : null,
+    supplierHint: ex?.supplier_match ? {
+      supplier_id: ex.supplier_match.supplier_id,
+      name: ex.supplier_match.name,
+      method: ex.supplier_match.status
+        ?? (ex.supplier_match.tally_ledger_name ? "MATCHED" : tallySourceQ.data?.hasCurrentSnapshot ? (ex.supplier_gstin ? "NOT_FOUND" : "GSTIN_UNAVAILABLE") : "SNAPSHOT_UNAVAILABLE"),
+    } : { supplier_id: null, name: null, method: tallySourceQ.data?.hasCurrentSnapshot ? (ex?.supplier_gstin ? "NOT_FOUND" : "GSTIN_UNAVAILABLE") : "SNAPSHOT_UNAVAILABLE" },
   } : null;
   const tallyMasterQueryError = tallySourceQ.error || tallyStockItemsQ.error || tallyLedgersQ.error;
   const tallyMasterOptionsReady = tallySourceQ.isSuccess && tallyStockItemsQ.data !== undefined && tallyLedgersQ.data !== undefined;
@@ -258,7 +273,7 @@ function PurchaseDetail() {
       <Link to="/purchases" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" /> Purchases</Link>
       <PageHeader
         title={inv.invoice_number ? `Invoice ${inv.invoice_number}` : "Purchase bill"}
-        description={editable ? "Check every value against the bill, then confirm." : `${supplier?.name ?? "No supplier"} · ${inv.invoice_date ?? "no date"}`}
+        description={editable ? "Check every value against the bill, then confirm." : `${inv.tally_supplier_ledger_name ?? supplier?.name ?? "No supplier"} · ${inv.invoice_date ?? "no date"}`}
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={inv.status === "CONFIRMED" ? "default" : inv.status === "CANCELLED" || inv.status === "AI_PROCESSING_FAILED" ? "destructive" : "secondary"}>{inv.status.replace(/_/g, " ")}</Badge>
@@ -311,6 +326,16 @@ function PurchaseDetail() {
               </AlertDescription>
             </Alert>
           )}
+          {editable && tallySourceQ.data?.hasCurrentSnapshot && tallySourceQ.data.latestSyncStatus === "FAILED" && (
+            <Alert className="mb-4">
+              <AlertTitle>Using the last successful Tally supplier list</AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center gap-2">
+                The latest refresh failed{tallySourceQ.data.lastSuccessfulAt ? `; this list was last successfully received ${new Date(tallySourceQ.data.lastSuccessfulAt).toLocaleString("en-IN")}` : ""}. Verify the selected Ledger in TallyPrime before confirming.
+                {tallySourceQ.data.latestSyncError && <span className="w-full">Latest refresh: {tallySourceQ.data.latestSyncError}</span>}
+                <Link to="/tally" className="font-medium text-primary underline">Open Tally Data</Link>
+              </AlertDescription>
+            </Alert>
+          )}
           {editable && tallyMasterQueryError && (
             <Alert variant="destructive" className="mb-4">
               <AlertTitle>Could not load Tally master data</AlertTitle>
@@ -325,12 +350,12 @@ function PurchaseDetail() {
               tallyStockItems={tallyStockItemsQ.data ?? []} tallyLedgers={tallyLedgersQ.data ?? []}
               selectedTallyCompany={tallySourceQ.data?.selectedCompanyName ?? null}
               hasSelectedTallySnapshot={tallySourceQ.data?.hasCurrentSnapshot ?? false}
-              onSaved={refresh} onSupplierCreated={() => suppliersQ.refetch()} onProductCreated={() => productsQ.refetch()} />
+              onSaved={refresh} onProductCreated={() => productsQ.refetch()} />
           ) : !editable ? (
             <div className="space-y-6">
               <section className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-4 text-sm">
-                <div><p className="text-xs text-muted-foreground">Supplier</p>{inv.supplier_id ? <Link to="/suppliers/$supplierId" params={{ supplierId: inv.supplier_id }} className="font-medium text-primary hover:underline">{supplier?.name}</Link> : "—"}</div>
-                <div><p className="text-xs text-muted-foreground">GSTIN</p>{supplier?.gstin ?? "—"}</div>
+                <div><p className="text-xs text-muted-foreground">Tally Supplier Ledger</p>{inv.supplier_id ? <Link to="/suppliers/$supplierId" params={{ supplierId: inv.supplier_id }} className="font-medium text-primary hover:underline">{inv.tally_supplier_ledger_name ?? supplier?.name ?? "—"}</Link> : <span className="font-medium">{inv.tally_supplier_ledger_name ?? "—"}</span>}</div>
+                <div><p className="text-xs text-muted-foreground">GSTIN</p>{inv.tally_supplier_gstin ?? supplier?.gstin ?? "—"}</div>
                 <div><p className="text-xs text-muted-foreground">Invoice date</p>{inv.invoice_date ?? "—"}</div>
                 <div><p className="text-xs text-muted-foreground">Due date</p>{inv.due_date ?? "—"}</div>
               </section>

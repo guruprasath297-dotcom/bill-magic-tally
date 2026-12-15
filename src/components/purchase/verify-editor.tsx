@@ -16,6 +16,7 @@ import { LOW_CONFIDENCE, TOLERANCE, calculate } from "@/lib/invoice-checks";
 import { formatINR } from "@/lib/company";
 import { cn } from "@/lib/utils";
 import { rankTallyMasterMatches } from "@/lib/tally/master-matching";
+import { findLinkedPurchaseFlowSupplier, tallySupplierLedgerValidationError } from "@/lib/tally/supplier-matching";
 import { TallyMasterPicker, type TallyMasterPickerOption } from "@/components/tally/tally-master-picker";
 
 type Field = { value: string | number | null; confidence: number };
@@ -27,7 +28,7 @@ export type Row = {
   conf: Record<string, number>; match_status: string | null; tally_stock_item_name: string | null; previous_tally_stock_item_name: string | null;
 };
 export type Totals = Record<"subtotal" | "discount" | "taxable_amount" | "cgst" | "sgst" | "igst" | "cess" | "round_off" | "grand_total", number>;
-export type Header = { supplier_id: string | null; tally_ledger_name: string | null; stale_tally_ledger_name: string | null; invoice_number: string; invoice_date: string; due_date: string; tax_type: TaxType };
+export type Header = { supplier_id: string | null; tally_ledger_name: string | null; tally_supplier_gstin: string | null; stale_tally_ledger_name: string | null; invoice_number: string; invoice_date: string; due_date: string; tax_type: TaxType };
 export type EditorInit = { companyId: string; purchaseId: string; header: Header; rows: Row[]; totals: Totals; headerConf: Record<string, number>; extracted: { supplier_name: string | null; gstin: string | null }; supplierHint: { supplier_id: string | null; name: string | null; method: string } | null };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -44,14 +45,18 @@ function Verify({ show }: { show: boolean }) {
   return show ? <span className="ml-1 inline-flex items-center gap-0.5 whitespace-nowrap rounded bg-destructive/10 px-1 text-[10px] font-medium text-destructive"><AlertTriangle className="h-3 w-3" />Verify</span> : null;
 }
 
-export function VerifyEditor({ init, suppliers, products, tallyStockItems, tallyLedgers, selectedTallyCompany, hasSelectedTallySnapshot, onSaved, onSupplierCreated, onProductCreated }: {
-  init: EditorInit; suppliers: { id: string; name: string; gstin: string | null; tally_ledger_name: string | null }[]; products: ProductOpt[];
+export function VerifyEditor({ init, suppliers, products, tallyStockItems, tallyLedgers, selectedTallyCompany, hasSelectedTallySnapshot, onSaved, onProductCreated }: {
+  init: EditorInit; suppliers: { id: string; name: string; gstin: string | null; tally_ledger_name: string | null; phone?: string | null; email?: string | null; address?: string | null; state?: string | null }[]; products: ProductOpt[];
   tallyStockItems: TallyMasterPickerOption[]; tallyLedgers: TallyMasterPickerOption[];
   selectedTallyCompany: string | null; hasSelectedTallySnapshot: boolean;
-  onSaved: () => void; onSupplierCreated: () => Promise<unknown>; onProductCreated: () => Promise<unknown>;
+  onSaved: () => void; onProductCreated: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
   const [h, setH] = useState(init.header);
+  const linkedSupplier = suppliers.find((supplier) => supplier.id === h.supplier_id) ?? null;
+  const linkedSupplierDetails = linkedSupplier
+    ? [linkedSupplier.address, linkedSupplier.phone, linkedSupplier.email, linkedSupplier.state].filter((value): value is string => !!value?.trim()).join(" · ")
+    : "";
   const [rows, setRows] = useState(() => init.rows.map((r) => {
     const saved = tallyStockItems.find((master) => master.name === r.tally_stock_item_name)?.name ?? null;
     const exact = rankTallyMasterMatches(r.raw_product_name ?? r.product_name, tallyStockItems).exact?.name ?? null;
@@ -83,19 +88,12 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
   const check = useMemo(() => calculate(rows, totals), [rows, totals]);
   const diff = r2(totals.grand_total - check.calculated.grand_total);
 
-  async function createSupplier() {
-    const name = init.extracted.supplier_name?.trim();
-    if (!name) { toast.error("No supplier name on the bill. Add the supplier from the Suppliers page."); return; }
-    const { data, error } = await supabase.from("suppliers").insert({ company_id: init.companyId, name, gstin: init.extracted.gstin }).select("id").single();
-    if (error) { toast.error(error.code === "23505" ? "A supplier with this GSTIN already exists." : error.message); return; }
-    await onSupplierCreated();
-    setH((x) => ({ ...x, supplier_id: data.id })); setDirty(true);
-    toast.success("Supplier created.");
-  }
-
   async function save(silent = false) {
     const upd = await supabase.from("purchase_invoices").update({
-      supplier_id: h.supplier_id, invoice_number: h.invoice_number.trim() || null, invoice_date: h.invoice_date || null, due_date: h.due_date || null,
+      supplier_id: h.supplier_id,
+      tally_supplier_ledger_name: h.tally_ledger_name,
+      tally_supplier_gstin: h.tally_supplier_gstin,
+      invoice_number: h.invoice_number.trim() || null, invoice_date: h.invoice_date || null, due_date: h.due_date || null,
       ...totals, status: "PENDING_REVIEW",
     }).eq("id", init.purchaseId);
     if (upd.error) throw upd.error;
@@ -135,7 +133,8 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
   }
 
   function validate(): string | null {
-    if (!h.supplier_id) return "Select a supplier.";
+    const supplierLedgerError = tallySupplierLedgerValidationError(h.tally_ledger_name);
+    if (supplierLedgerError) return supplierLedgerError;
     if (!h.invoice_number.trim()) return "Enter the invoice number.";
     if (!h.invoice_date) return "Enter the invoice date.";
     if (!rows.length) return "Add at least one item.";
@@ -175,45 +174,52 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
       {/* Header */}
       <section className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="sm:col-span-2">
-          <Label className="flex items-center">Supplier <Verify show={lowH("supplier_name") && !h.supplier_id} /></Label>
-          <div className="mt-1 flex gap-2">
-            <Select value={h.supplier_id ?? ""} onValueChange={(v) => {
-              const nextSupplier = suppliers.find((supplier) => supplier.id === v);
-              const stored = nextSupplier?.tally_ledger_name ?? null;
-              const activeStored = tallyLedgers.find((master) => master.name === stored)?.name ?? null;
-              const exact = rankTallyMasterMatches(stored ?? nextSupplier?.name ?? init.extracted.supplier_name, tallyLedgers).exact?.name ?? null;
-              setH({ ...h, supplier_id: v, tally_ledger_name: activeStored ?? exact, stale_tally_ledger_name: stored && !activeStored ? stored : null });
-              setDirty(true);
-            }}>
-              <SelectTrigger className="flex-1"><SelectValue placeholder="Select supplier" /></SelectTrigger>
-              <SelectContent>{suppliers.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}{s.gstin ? ` · ${s.gstin}` : ""}</SelectItem>)}</SelectContent>
-            </Select>
-            {!h.supplier_id && <Button type="button" variant="outline" onClick={createSupplier}>New supplier</Button>}
+          <Label className="flex items-center">Supplier · Tally Sundry Creditors <Verify show={lowH("supplier_name") && !h.tally_ledger_name} /></Label>
+          <div className="mt-1">
+            <TallyMasterPicker
+              companyId={init.companyId} masterType="LEDGER" parentGroup="SUNDRY CREDITORS"
+              selectedCompanyName={selectedTallyCompany} hasSelectedCompanySnapshot={hasSelectedTallySnapshot}
+              options={tallyLedgers} selectedName={h.tally_ledger_name}
+              placeholder="Select existing Tally supplier" searchPlaceholder="Search Tally supplier Ledgers…"
+              onSelect={(name, option) => {
+                const linkedSupplier = option ? findLinkedPurchaseFlowSupplier(option, suppliers) : null;
+                setH({
+                  ...h,
+                  supplier_id: linkedSupplier?.id ?? null,
+                  tally_ledger_name: name,
+                  tally_supplier_gstin: option?.gstin ?? null,
+                  stale_tally_ledger_name: null,
+                });
+                setDirty(true);
+              }}
+            />
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
             On bill: {init.extracted.supplier_name ?? "not visible"}{init.extracted.gstin ? ` · GSTIN ${init.extracted.gstin}` : ""}
-            {init.supplierHint?.supplier_id && init.supplierHint.method !== "GSTIN" && h.supplier_id !== init.supplierHint.supplier_id && (
-              <> · Suggested: <button type="button" className="text-primary underline" onClick={() => { setH({ ...h, supplier_id: init.supplierHint!.supplier_id }); setDirty(true); }}>{init.supplierHint.name}</button></>
-            )}
           </p>
-          <div className="mt-2 space-y-1">
-            <Label className="text-xs">Tally Ledger</Label>
-            <TallyMasterPicker companyId={init.companyId} masterType="LEDGER" selectedCompanyName={selectedTallyCompany} hasSelectedCompanySnapshot={hasSelectedTallySnapshot} options={tallyLedgers} selectedName={h.tally_ledger_name} placeholder="Select Tally Ledger" searchPlaceholder="Search Tally Ledgers…" onSelect={(name) => { setH({ ...h, tally_ledger_name: name, stale_tally_ledger_name: null }); setDirty(true); }} />
-            {h.stale_tally_ledger_name && <p className="text-xs text-destructive">Previous mapping “{h.stale_tally_ledger_name}” is no longer active in Tally. Choose a current Ledger.</p>}
-            {(() => {
-              const source = suppliers.find((supplier) => supplier.id === h.supplier_id)?.name ?? init.extracted.supplier_name;
-              const suggestion = rankTallyMasterMatches(source, tallyLedgers, 1).suggestions[0];
-              return suggestion && suggestion.master.name !== h.tally_ledger_name ? (
-                <Button type="button" variant="ghost" size="sm" className="h-auto whitespace-normal px-0 py-1 text-left text-xs text-primary" onClick={() => { setH({ ...h, tally_ledger_name: suggestion.master.name, stale_tally_ledger_name: null }); setDirty(true); }}>
-                  Use suggestion: {suggestion.master.name} · {Math.round(suggestion.score * 100)}%
-                </Button>
-              ) : null;
-            })()}
-          </div>
+          {!h.tally_ledger_name && init.supplierHint?.method !== "MATCHED" && (
+            <Alert variant={init.supplierHint?.method === "LOOKUP_FAILED" ? "destructive" : "default"} className="mt-2">
+              <AlertTitle>{init.supplierHint?.method === "LOOKUP_FAILED" ? "Could not verify the supplier Ledger" : "Choose an existing Tally supplier Ledger"}</AlertTitle>
+              <AlertDescription>
+                {init.supplierHint?.method === "LOOKUP_FAILED"
+                  ? "Tally supplier data could not be checked. Retry after the master list is available."
+                  : init.supplierHint?.method === "AMBIGUOUS"
+                    ? "More than one Tally supplier matched this GSTIN. Select the correct Ledger manually."
+                    : init.supplierHint?.method === "NOT_FOUND"
+                      ? "No existing Sundry Creditors Ledger matched the bill GSTIN. Select an existing Tally Ledger; PurchaseFlow will not create a supplier."
+                      : init.supplierHint?.method === "GSTIN_UNAVAILABLE"
+                        ? "The bill GSTIN was not readable enough to match automatically. Select an existing Tally supplier Ledger."
+                        : "A verified snapshot for the selected Tally company is required before matching suppliers."}
+              </AlertDescription>
+            </Alert>
+          )}
+          {h.stale_tally_ledger_name && <p className="mt-1 text-xs text-destructive">Previous Ledger “{h.stale_tally_ledger_name}” is no longer active under Sundry Creditors. Choose a current Tally supplier.</p>}
+          {linkedSupplierDetails && <p className="mt-1 text-xs text-muted-foreground">Linked PurchaseFlow details: {linkedSupplierDetails}</p>}
         </div>
         <div>
-          <Label className="flex items-center">GSTIN <Verify show={lowH("supplier_gstin")} /></Label>
-          <Input className="mt-1" readOnly value={suppliers.find((s) => s.id === h.supplier_id)?.gstin ?? init.extracted.gstin ?? ""} placeholder="From supplier" />
+          <Label>Tally Ledger GSTIN</Label>
+          <Input className="mt-1" readOnly value={h.tally_supplier_gstin ?? ""} placeholder="Not listed on Tally Ledger" />
+          {linkedSupplier?.gstin && <p className="mt-1 text-xs text-muted-foreground">Linked PurchaseFlow supplier GSTIN: {linkedSupplier.gstin}</p>}
         </div>
         <div>
           <Label>Tax type</Label>

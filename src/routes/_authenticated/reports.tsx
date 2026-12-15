@@ -37,19 +37,29 @@ const monthStart = iso(new Date(today.getFullYear(), today.getMonth(), 1));
 
 function Reports() {
   const { data: m } = useMembership();
+  const companyId = m?.company?.id;
   const [key, setKey] = useState<ReportKey>("daily");
   const [f, setF] = useState<Filters>({ from: monthStart, to: iso(today), supplier: ALL, product: ALL, category: ALL, tally: ALL });
   const def = REPORTS.find((r) => r.key === key)!;
 
   const opts = useQuery({
-    queryKey: ["report-options"],
+    queryKey: ["report-options", companyId],
+    enabled: !!companyId,
     queryFn: async () => {
-      const [s, p] = await Promise.all([
-        supabase.from("suppliers").select("id, name").order("name").limit(1000),
+      if (!companyId) return { suppliers: [], products: [], categories: [] };
+      const [s, p, purchases] = await Promise.all([
+        supabase.from("suppliers").select("id, name").eq("company_id", companyId).order("name").limit(1000),
         supabase.from("products").select("id, name, category").order("name").limit(2000),
+        supabase.from("purchase_invoices").select("tally_supplier_ledger_name").eq("company_id", companyId).not("tally_supplier_ledger_name", "is", null).limit(1000),
       ]);
+      if (s.error) throw s.error;
+      if (p.error) throw p.error;
+      if (purchases.error) throw purchases.error;
       const cats = [...new Set((p.data ?? []).map((x) => x.category).filter(Boolean) as string[])].sort();
-      return { suppliers: s.data ?? [], products: p.data ?? [], categories: cats };
+      const localSuppliers = (s.data ?? []).map((supplier) => ({ v: `supplier:${supplier.id}`, l: supplier.name }));
+      const tallySuppliers = [...new Set((purchases.data ?? []).flatMap((purchase) => purchase.tally_supplier_ledger_name ? [purchase.tally_supplier_ledger_name] : []))]
+        .map((name) => ({ v: `ledger:${name}`, l: `${name} · Tally` }));
+      return { suppliers: [...localSuppliers, ...tallySuppliers], products: p.data ?? [], categories: cats };
     },
   });
 
@@ -94,7 +104,7 @@ function Reports() {
         <CardContent className="grid grid-cols-2 gap-3 pt-6 md:grid-cols-3 lg:grid-cols-6">
           <div className="space-y-1.5"><Label htmlFor="from">From</Label><Input id="from" type="date" value={f.from} onChange={(e) => setF((x) => ({ ...x, from: e.target.value }))} /></div>
           <div className="space-y-1.5"><Label htmlFor="to">To</Label><Input id="to" type="date" value={f.to} onChange={(e) => setF((x) => ({ ...x, to: e.target.value }))} /></div>
-          {def.uses.includes("supplier") && sel("Supplier", "supplier", (opts.data?.suppliers ?? []).map((s) => ({ v: s.id, l: s.name })))}
+          {def.uses.includes("supplier") && sel("Supplier", "supplier", opts.data?.suppliers ?? [])}
           {def.uses.includes("product") && sel("Product", "product", (opts.data?.products ?? []).map((p) => ({ v: p.id, l: p.name })))}
           {def.uses.includes("category") && sel("Category", "category", (opts.data?.categories ?? []).map((c) => ({ v: c, l: c })))}
           {def.uses.includes("tally") && sel("Tally status", "tally", TALLY_STATUSES.map((s) => ({ v: s, l: tallyLabel(s) })))}

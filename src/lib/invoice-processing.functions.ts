@@ -3,6 +3,8 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { AI_MODEL, AI_PROVIDER, GatewayError, extractInvoice, type Extraction } from "./invoice-ai.server";
 import { calculate, normalizeName, similarity } from "./invoice-checks";
+import { isCurrentTallyMasterSnapshot } from "./tally/master-search";
+import { matchTallySupplierByGstin, normalizeGstin, type TallySupplierMatch } from "./tally/supplier-matching";
 
 const BUCKET = "purchase-invoices";
 const isoDate = (d: string | null) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)) ? d : null);
@@ -61,25 +63,45 @@ export const processPurchaseInvoice = createServerFn({ method: "POST" })
     if (!("data" in result) || !result.data) return fail(result.error ?? "AI extraction failed.", result.attempts);
     const x: Extraction = result.data;
 
-    // 3. Supplier matching (GSTIN first, then normalized name). Never auto-create.
-    const gstin = x.supplier_gstin.value?.toUpperCase().replace(/\s/g, "") ?? null;
-    let supplierId: string | null = null;
-    let supplierMatch: { method: string; supplier_id: string | null; name: string | null; score?: number } = { method: "NEW_SUPPLIER", supplier_id: null, name: null };
-    const { data: suppliers } = await sb.from("suppliers").select("id, name, gstin").eq("active", true);
-    if (gstin) {
-      const s = suppliers?.find((s) => s.gstin === gstin);
-      if (s) { supplierId = s.id; supplierMatch = { method: "GSTIN", supplier_id: s.id, name: s.name }; }
-    }
-    if (!supplierId && x.supplier_name.value) {
-      const n = normalizeName(x.supplier_name.value);
-      const exact = suppliers?.find((s) => normalizeName(s.name) === n);
-      if (exact) supplierMatch = { method: "NAME", supplier_id: exact.id, name: exact.name };
-      else {
-        const best = (suppliers ?? []).map((s) => ({ s, score: similarity(s.name, x.supplier_name.value!) })).sort((a, b) => b.score - a.score)[0];
-        if (best && best.score >= 0.6) supplierMatch = { method: "FUZZY_NAME", supplier_id: best.s.id, name: best.s.name, score: Math.round(best.score * 100) };
+    // 3. Match only against a verified selected-company Tally creditor snapshot.
+    const gstin = normalizeGstin(x.supplier_gstin.value);
+    let supplierMatch: TallySupplierMatch = matchTallySupplierByGstin(gstin, false, [], []);
+    let suppliersForLedger: { id: string; name: string; gstin: string | null; tally_ledger_name: string | null }[] = [];
+    let creditorLedgers: { name: string; parent_group: string | null; gstin: string | null; is_active: boolean }[] = [];
+    const [settingsResult, syncResult] = await Promise.all([
+      sb.from("tally_settings").select("tally_company_name").eq("company_id", inv.company_id).maybeSingle(),
+      sb.from("tally_master_sync_runs").select("source_company").eq("company_id", inv.company_id).eq("status", "COMPLETED").order("completed_at", { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    const selectedTallyCompany = settingsResult.data?.tally_company_name?.trim() || null;
+    const syncedTallyCompany = syncResult.data?.source_company?.trim() || null;
+    const hasCurrentSnapshot = !settingsResult.error && !syncResult.error && isCurrentTallyMasterSnapshot(selectedTallyCompany, syncedTallyCompany);
+    if (settingsResult.error || syncResult.error) {
+      supplierMatch = { ...supplierMatch, status: "LOOKUP_FAILED" };
+    } else if (!hasCurrentSnapshot) {
+      supplierMatch = matchTallySupplierByGstin(gstin, false, [], []);
+    } else if (!gstin) {
+      supplierMatch = matchTallySupplierByGstin(gstin, true, [], []);
+    } else {
+      const directLedgerResult = await sb.from("tally_ledgers").select("name, parent_group, gstin, is_active")
+        .eq("company_id", inv.company_id).eq("is_active", true).ilike("parent_group", "SUNDRY CREDITORS").eq("gstin", gstin);
+      creditorLedgers = directLedgerResult.data ?? [];
+      if (directLedgerResult.error) {
+        supplierMatch = { ...supplierMatch, status: "LOOKUP_FAILED" };
+      } else {
+        supplierMatch = matchTallySupplierByGstin(gstin, true, creditorLedgers, []);
+        if (supplierMatch.status === "MATCHED" && supplierMatch.tally_ledger_name) {
+          const localResult = await sb.from("suppliers").select("id, name, gstin, tally_ledger_name")
+            .eq("company_id", inv.company_id).eq("active", true).eq("tally_ledger_name", supplierMatch.tally_ledger_name);
+          if (localResult.error) {
+            console.error("Could not load optional PurchaseFlow details for the matched Tally supplier Ledger", localResult.error);
+          } else {
+            suppliersForLedger = localResult.data ?? [];
+            supplierMatch = matchTallySupplierByGstin(gstin, true, creditorLedgers, suppliersForLedger);
+          }
+        }
       }
-      // Name matches are suggestions only; GSTIN match is linked directly.
     }
+    const supplierId = supplierMatch.supplier_id;
 
     // 4. Product matching
     const [{ data: products }, { data: aliases }] = await Promise.all([
@@ -136,9 +158,12 @@ export const processPurchaseInvoice = createServerFn({ method: "POST" })
       const { error } = await sb.from("purchase_items").insert(rows);
       if (error) return fail(`Could not save extracted items: ${error.message}`, result.attempts);
     }
-    const extraction = { ai: x, supplier_match: supplierMatch, supplier_gstin: gstin, validation: check };
+    const extraction = { ai: x, supplier_match: { ...supplierMatch, name: supplierMatch.name ?? x.supplier_name.value }, supplier_gstin: gstin, validation: check };
     const { error: upErr } = await sb.from("purchase_invoices").update({
-      status: "PENDING_REVIEW", supplier_id: supplierId, invoice_number: x.invoice_number.value,
+      status: "PENDING_REVIEW", supplier_id: supplierId,
+      tally_supplier_ledger_name: supplierMatch.tally_ledger_name,
+      tally_supplier_gstin: supplierMatch.tally_supplier_gstin,
+      invoice_number: x.invoice_number.value,
       invoice_date: isoDate(x.invoice_date.value), due_date: isoDate(x.due_date.value),
       subtotal: v(T.subtotal) ?? 0, discount: v(T.discount) ?? 0, taxable_amount: v(T.taxable_amount) ?? 0,
       cgst: v(T.cgst) ?? 0, sgst: v(T.sgst) ?? 0, igst: v(T.igst) ?? 0, cess: v(T.cess) ?? 0,

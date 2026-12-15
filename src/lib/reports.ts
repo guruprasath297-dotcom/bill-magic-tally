@@ -25,15 +25,20 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 const sum = (rows: Record<string, string | number>[], cols: Column[]) =>
   Object.fromEntries(cols.filter((c) => c.money || c.num).map((c) => [c.key, r2(rows.reduce((s, r) => s + n(r[c.key]), 0))]));
 
-type Inv = { id: string; invoice_number: string | null; invoice_date: string | null; taxable_amount: number; cgst: number; sgst: number; igst: number; cess: number; grand_total: number; tally_status: string; suppliers: { name: string; gstin: string | null } | null };
+type Inv = { id: string; invoice_number: string | null; invoice_date: string | null; tally_supplier_ledger_name: string | null; tally_supplier_gstin: string | null; taxable_amount: number; cgst: number; sgst: number; igst: number; cess: number; grand_total: number; tally_status: string; suppliers: { name: string; gstin: string | null } | null };
+
+const supplierName = (invoice: Inv) => invoice.tally_supplier_ledger_name ?? invoice.suppliers?.name ?? "—";
+const supplierGstin = (invoice: Inv) => invoice.tally_supplier_gstin ?? invoice.suppliers?.gstin ?? "";
 
 async function confirmedInvoices(f: Filters, tallyIn?: string[]) {
   let q = supabase.from("purchase_invoices")
-    .select("id, invoice_number, invoice_date, taxable_amount, cgst, sgst, igst, cess, grand_total, tally_status, suppliers(name, gstin)")
+    .select("id, invoice_number, invoice_date, tally_supplier_ledger_name, tally_supplier_gstin, taxable_amount, cgst, sgst, igst, cess, grand_total, tally_status, suppliers(name, gstin)")
     .eq("status", "CONFIRMED").order("invoice_date").limit(MAX_ROWS + 1);
   if (f.from) q = q.gte("invoice_date", f.from);
   if (f.to) q = q.lte("invoice_date", f.to);
-  if (f.supplier !== ALL) q = q.eq("supplier_id", f.supplier);
+  if (f.supplier.startsWith("ledger:")) q = q.eq("tally_supplier_ledger_name", f.supplier.slice("ledger:".length));
+  else if (f.supplier.startsWith("supplier:")) q = q.eq("supplier_id", f.supplier.slice("supplier:".length));
+  else if (f.supplier !== ALL) q = q.eq("supplier_id", f.supplier);
   if (tallyIn) q = q.in("tally_status", tallyIn);
   else if (f.tally !== ALL) q = q.eq("tally_status", f.tally);
   const { data, error } = await q;
@@ -63,7 +68,7 @@ export async function runReport(key: ReportKey, f: Filters): Promise<ReportResul
     const { rows: invs, truncated } = await confirmedInvoices(f);
     const [k, label, fn] = key === "daily" ? ["date", "Date", (i: Inv) => i.invoice_date ?? "—"] as const
       : key === "monthly" ? ["month", "Month", (i: Inv) => (i.invoice_date ?? "—").slice(0, 7)] as const
-      : ["supplier", "Supplier", (i: Inv) => i.suppliers?.name ?? "—"] as const;
+      : ["supplier", "Supplier", supplierName] as const;
     const columns = groupCols(k, label);
     const rows = groupInvoices(invs, fn, k).sort((a, b) => (key === "supplier" ? n(b["total"]) - n(a["total"]) : String(a[k]).localeCompare(String(b[k]))));
     return { columns, rows, totals: sum(rows, columns), truncated };
@@ -76,7 +81,7 @@ export async function runReport(key: ReportKey, f: Filters): Promise<ReportResul
       { key: "taxable", label: "Taxable", money: true }, { key: "cgst", label: "CGST", money: true }, { key: "sgst", label: "SGST", money: true },
       { key: "igst", label: "IGST", money: true }, { key: "cess", label: "Cess", money: true }, { key: "total", label: "Total", money: true },
     ];
-    const rows = invs.map((i) => ({ date: i.invoice_date ?? "", invoice: i.invoice_number ?? "", supplier: i.suppliers?.name ?? "", gstin: i.suppliers?.gstin ?? "",
+    const rows = invs.map((i) => ({ date: i.invoice_date ?? "", invoice: i.invoice_number ?? "", supplier: supplierName(i), gstin: supplierGstin(i),
       taxable: n(i.taxable_amount), cgst: n(i.cgst), sgst: n(i.sgst), igst: n(i.igst), cess: n(i.cess), total: n(i.grand_total) }));
     return { columns, rows, totals: sum(rows, columns), truncated };
   }
@@ -90,18 +95,20 @@ export async function runReport(key: ReportKey, f: Filters): Promise<ReportResul
       { key: "date", label: "Date" }, { key: "invoice", label: "Invoice" }, { key: "supplier", label: "Supplier" }, { key: "total", label: "Total", money: true },
       { key: "status", label: "Tally status" }, { key: "attempts", label: "Attempts", num: true }, ...(key === "failed" ? [{ key: "error", label: "Last error" }] : []),
     ];
-    const rows = invs.map((i) => ({ date: i.invoice_date ?? "", invoice: i.invoice_number ?? "", supplier: i.suppliers?.name ?? "", total: n(i.grand_total),
+    const rows = invs.map((i) => ({ date: i.invoice_date ?? "", invoice: i.invoice_number ?? "", supplier: supplierName(i), total: n(i.grand_total),
       status: tallyLabel(i.tally_status), attempts: n(byId.get(i.id)?.attempts), ...(key === "failed" ? { error: byId.get(i.id)?.last_error ?? "" } : {}) }));
     return { columns, rows, totals: { total: sum(rows, columns)["total"] ?? 0 }, truncated };
   }
 
   if (key === "product") {
     let q = supabase.from("purchase_items")
-      .select("quantity, free_quantity, taxable_amount, cgst_amount, sgst_amount, igst_amount, cess_amount, total_amount, products!inner(id, name, category, unit), purchase_invoices!inner(status, invoice_date, supplier_id)")
+      .select("quantity, free_quantity, taxable_amount, cgst_amount, sgst_amount, igst_amount, cess_amount, total_amount, products!inner(id, name, category, unit), purchase_invoices!inner(status, invoice_date, supplier_id, tally_supplier_ledger_name)")
       .eq("purchase_invoices.status", "CONFIRMED").limit(MAX_ROWS + 1);
     if (f.from) q = q.gte("purchase_invoices.invoice_date", f.from);
     if (f.to) q = q.lte("purchase_invoices.invoice_date", f.to);
-    if (f.supplier !== ALL) q = q.eq("purchase_invoices.supplier_id", f.supplier);
+    if (f.supplier.startsWith("ledger:")) q = q.eq("purchase_invoices.tally_supplier_ledger_name", f.supplier.slice("ledger:".length));
+    else if (f.supplier.startsWith("supplier:")) q = q.eq("purchase_invoices.supplier_id", f.supplier.slice("supplier:".length));
+    else if (f.supplier !== ALL) q = q.eq("purchase_invoices.supplier_id", f.supplier);
     if (f.product !== ALL) q = q.eq("product_id", f.product);
     if (f.category !== ALL) q = q.eq("products.category", f.category);
     const { data, error } = await q;

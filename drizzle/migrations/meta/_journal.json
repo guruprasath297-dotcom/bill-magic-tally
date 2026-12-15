@@ -113,6 +113,13 @@
       "when": 1797274186193,
       "tag": "0015_allow_generic_tally_sync_failure",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797312312679,
+      "tag": "0016_store_tally_supplier_ledger_on_purchase",
+      "breakpoints": true
     }
   ]
 }

@@ -21,6 +21,7 @@ export async function fetchTallyMasterPage(
   masterType: TallyMasterType,
   search: string,
   page: number,
+  parentGroup?: string,
 ): Promise<TallyMasterSearchPage<TallyMasterPickerOption>> {
   const from = page * TALLY_MASTER_PAGE_SIZE;
   const to = from + TALLY_MASTER_PAGE_SIZE - 1;
@@ -49,6 +50,7 @@ export async function fetchTallyMasterPage(
       .select("company_id, name, parent_group, gstin, is_active", { count: "exact" })
       .eq("company_id", companyId)
       .eq("is_active", true);
+    if (parentGroup) request = request.ilike("parent_group", parentGroup);
     for (const term of terms) request = request.ilike("name", `%${term}%`);
     const { data, error, count } = await request.order("name").range(from, to);
     if (error) throw error;

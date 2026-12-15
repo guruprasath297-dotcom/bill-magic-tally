@@ -70,7 +70,7 @@ function TallyPage() {
     queryFn: async () => {
       const [s, q] = await Promise.all([
         supabase.from("tally_settings").select("*").maybeSingle(),
-        supabase.from("tally_sync_queue").select("id, status, attempts, last_error, updated_at, purchase_id, purchase_invoices(invoice_number, grand_total, suppliers(name))").order("updated_at", { ascending: false }).limit(50),
+        supabase.from("tally_sync_queue").select("id, status, attempts, last_error, updated_at, purchase_id, purchase_invoices(invoice_number, grand_total, tally_supplier_ledger_name, suppliers(name))").order("updated_at", { ascending: false }).limit(50),
       ]);
       if (s.error) throw s.error;
       if (q.error) throw q.error;
@@ -186,11 +186,11 @@ function TallyPage() {
           {queue.length === 0 ? <p className="text-sm text-muted-foreground">No confirmed purchases yet.</p> : (
             <div className="divide-y">
               {queue.map((x) => {
-                const p = x.purchase_invoices as { invoice_number: string | null; grand_total: number; suppliers: { name: string } | null } | null;
+                const p = x.purchase_invoices as { invoice_number: string | null; grand_total: number; tally_supplier_ledger_name: string | null; suppliers: { name: string } | null } | null;
                 return (
                   <Link key={x.id} to="/purchases/$purchaseId" params={{ purchaseId: x.purchase_id }} className="flex items-center justify-between gap-3 py-3 hover:bg-muted/40">
                     <div className="min-w-0">
-                      <div className="truncate font-medium">{p?.invoice_number ?? "Purchase"} · {p?.suppliers?.name ?? "—"}</div>
+                      <div className="truncate font-medium">{p?.invoice_number ?? "Purchase"} · {p?.tally_supplier_ledger_name ?? p?.suppliers?.name ?? "—"}</div>
                     <div className="text-xs text-muted-foreground">Attempts {x.attempts}{x.last_error ? ` · ${x.last_error}` : ""}{x.status === "WAITING_FOR_MASTER_RESOLUTION" ? " · Open to resolve" : ""}</div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">

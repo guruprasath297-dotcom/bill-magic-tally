@@ -398,6 +398,8 @@ export type Database = {
           synced_at: string | null
           tally_response: Json | null
           tally_status: string
+          tally_supplier_gstin: string | null
+          tally_supplier_ledger_name: string | null
           tally_voucher_number: string | null
           taxable_amount: number
           updated_at: string
@@ -430,6 +432,8 @@ export type Database = {
           synced_at?: string | null
           tally_response?: Json | null
           tally_status?: string
+          tally_supplier_gstin?: string | null
+          tally_supplier_ledger_name?: string | null
           tally_voucher_number?: string | null
           taxable_amount?: number
           updated_at?: string
@@ -461,6 +465,8 @@ export type Database = {
           synced_at?: string | null
           tally_response?: Json | null
           tally_status?: string
+          tally_supplier_gstin?: string | null
+          tally_supplier_ledger_name?: string | null
           tally_voucher_number?: string | null
           taxable_amount?: number
           updated_at?: string
