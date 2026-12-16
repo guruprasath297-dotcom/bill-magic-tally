@@ -7,6 +7,8 @@ import { idempotencyKey, isBridgeOnline, preparePurchasePayload, type TallyMode 
 import { loadPurchaseInput } from "./tally/load";
 import { createManualMasterSyncPlan } from "./tally/master-sync-policy";
 import { getTallyRetryBlockReason } from "./tally/responseParser";
+import { normalizeTallyMasterKey } from "./tally/master-actions";
+import { isCurrentTallyMasterSnapshot } from "./tally/master-search";
 
 type Sb = SupabaseClient<Database>;
 const STALE_MASTER_SYNC_MS = 45 * 60 * 1000;
@@ -224,6 +226,82 @@ export const resolveTallySyncMaster = createServerFn({ method: "POST" })
     });
     if (error || !ok) throw new Error(error?.message ?? "Could not save the Tally master resolution.");
     return { ok: true };
+  });
+
+const PurchaseMasterCreationInput = z.discriminatedUnion("master_type", [
+  z.object({
+    master_type: z.literal("STOCK_ITEM"),
+    master_name: z.string().trim().min(1).max(200),
+    parent_group: z.literal("Primary"),
+    unit: z.string().trim().min(1).max(60),
+    hsn_code: z.string().trim().max(32).optional(),
+    description: z.string().trim().max(2000).optional(),
+  }),
+  z.object({
+    master_type: z.literal("LEDGER"),
+    master_name: z.string().trim().min(1).max(200),
+    parent_group: z.literal("Sundry Creditors"),
+    gstin: z.string().trim().toUpperCase().max(15).regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/i).optional(),
+    address: z.string().trim().max(250).optional(),
+    state: z.string().trim().max(100).optional(),
+    phone: z.string().trim().max(40).optional(),
+  }),
+]);
+
+/** Queues an explicitly reviewed Tally master creation; the purchase remains in review until verified. */
+export const requestTallyMasterCreation = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({
+    purchaseId: z.string().uuid(),
+    action: PurchaseMasterCreationInput,
+  }).parse(d))
+  .handler(async ({ data, context }) => {
+    const sb = context.supabase;
+    const companyId = await companyOf(sb, context.userId);
+    const [purchaseResult, settingsResult, snapshotResult] = await Promise.all([
+      sb.from("purchase_invoices").select("id, status").eq("id", data.purchaseId).eq("company_id", companyId).maybeSingle(),
+      sb.from("tally_settings").select("tally_company_name").eq("company_id", companyId).maybeSingle(),
+      sb.from("tally_master_sync_runs").select("source_company").eq("company_id", companyId).eq("status", "COMPLETED").order("completed_at", { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    if (purchaseResult.error || !purchaseResult.data) throw new Error("This purchase could not be found in your company.");
+    if (purchaseResult.data.status !== "PENDING_REVIEW") throw new Error("Tally masters can only be created while the bill is under review.");
+    if (settingsResult.error || snapshotResult.error) throw new Error("Could not verify the selected TallyPrime company.");
+    const selectedCompany = settingsResult.data?.tally_company_name?.trim() || null;
+    if (!selectedCompany) throw new Error("Select a TallyPrime company before creating a master.");
+    if (!isCurrentTallyMasterSnapshot(selectedCompany, snapshotResult.data?.source_company ?? null)) {
+      throw new Error("Synchronize Tally masters for the selected company before creating a master.");
+    }
+    const masterKey = normalizeTallyMasterKey(data.action.master_name);
+    if (!masterKey) throw new Error("Enter a valid Tally master name.");
+
+    const { data: activeRequest, error: activeError } = await sb.from("tally_master_action_queue")
+      .select("id, status").eq("company_id", companyId).eq("master_type", data.action.master_type)
+      .eq("source_company", selectedCompany).eq("master_key", masterKey)
+      .in("status", ["QUEUED", "PROCESSING", "CREATED"]).limit(1).maybeSingle();
+    if (activeError) throw new Error("Could not check for an existing Tally creation request.");
+    if (activeRequest) return { actionId: activeRequest.id, status: activeRequest.status };
+
+    const { data: created, error: createError } = await sb.from("tally_master_action_queue").insert({
+      company_id: companyId,
+      purchase_id: data.purchaseId,
+      master_type: data.action.master_type,
+      master_name: data.action.master_name,
+      master_key: masterKey,
+      source_company: selectedCompany,
+      action: data.action as never,
+      requested_by: context.userId,
+      status: "QUEUED",
+    }).select("id, status").single();
+    if (createError?.code === "23505") {
+      const { data: raced } = await sb.from("tally_master_action_queue").select("id, status")
+        .eq("company_id", companyId).eq("source_company", selectedCompany).eq("master_type", data.action.master_type).eq("master_key", masterKey)
+        .in("status", ["QUEUED", "PROCESSING", "CREATED"]).limit(1).maybeSingle();
+      if (raced) return { actionId: raced.id, status: raced.status };
+    }
+    if (createError || !created) {
+      throw new Error("Could not queue the approved Tally creation. Check your company access and try again.");
+    }
+    return { actionId: created.id, status: created.status };
   });
 
 /** Builds the Tally voucher for a purchase (no sending). */

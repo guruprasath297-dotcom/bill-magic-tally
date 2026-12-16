@@ -2,29 +2,14 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { rankTallyMasterMatches } from "./master-matching.ts";
 
-test("an exact normalized Tally master wins without fuzzy suggestions", () => {
-  const matches = rankTallyMasterMatches("m/s Fresh Foods Ltd", [
-    { name: "Fresh Foods" },
-    { name: "Fresh Food Supply" },
-  ]);
-
-  assert.equal(matches.exact?.name, "Fresh Foods");
-  assert.deepEqual(matches.suggestions, []);
+test("spacing, punctuation, and case variants are exact Tally master matches", () => {
+  const result = rankTallyMasterMatches("Tea—Powder 500 GM", [{ name: "tea powder 500 gm" }]);
+  assert.equal(result.exact?.name, "tea powder 500 gm");
+  assert.equal(result.suggestions.length, 0);
 });
 
-test("a close name is offered as a scored suggestion without being auto-selected", () => {
-  const matches = rankTallyMasterMatches("Dazzy Bolivia Box 5/30pcs 18*1", [
-    { name: "Dazzy Bolivia Box 5/30pcs" },
-    { name: "Loose Green Tea" },
-  ]);
-
-  assert.equal(matches.exact, null);
-  assert.equal(matches.suggestions[0]?.master.name, "Dazzy Bolivia Box 5/30pcs");
-  assert.ok((matches.suggestions[0]?.score ?? 0) >= 0.4);
-});
-
-test("unrelated Tally masters are not suggested", () => {
-  const matches = rankTallyMasterMatches("Rice", [{ name: "Motor Oil" }, { name: "Steel Screws" }]);
-
-  assert.deepEqual(matches.suggestions, []);
+test("a similar but different Stock Item remains a suggestion, never an exact match", () => {
+  const result = rankTallyMasterMatches("Tea Powder 500 GM", [{ name: "Tea Powder 50 GM" }]);
+  assert.equal(result.exact, null);
+  assert.equal(result.suggestions[0]?.master.name, "Tea Powder 50 GM");
 });

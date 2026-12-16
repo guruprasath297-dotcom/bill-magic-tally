@@ -5,6 +5,7 @@ const {
   buildLedgerImportRequest,
   buildUnitNamesRequest,
   buildStockGroupNamesRequest,
+  processApprovedMasterAction,
   processPurchaseWithStockRecovery,
   withStockItemUnit,
   parseTallyResponse,
@@ -152,6 +153,68 @@ test('existing purchase with no missing masters keeps the current one-request fl
   assert.equal(outcome.ok, true);
   assert.equal(requests.length, 1);
   assert.equal(requests[0].init.body, job.payload);
+});
+
+test('review-time Stock Item approval verifies the master without posting the purchase voucher', async () => {
+  const requests = [];
+  const responses = [
+    mockResponse(200, emptyStockList),
+    mockResponse(200, unitList('PCS')),
+    mockResponse(200, stockGroupList('Primary')),
+    mockResponse(200, createdMasterResponse),
+    mockResponse(200, itemList('New Tea 500 GM', 'PCS', 'Primary', '0902', 'Tea powder')),
+  ];
+  const result = await processApprovedMasterAction(
+    { port: 9000, tally_company: 'Sample Traders' },
+    { master_type: 'STOCK_ITEM', master_name: 'New Tea 500 GM', parent_group: 'Primary', unit: 'PCS', hsn_code: '0902', description: 'Tea powder' },
+    async (url, init) => { requests.push({ url, init }); return responses.shift(); },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.master.master_name, 'New Tea 500 GM');
+  assert.equal(requests.some((request) => request.init.body.includes('<VOUCHER')), false);
+  assert.equal(requests.filter((request) => request.init.body.includes('<STOCKITEM Action="Create">')).length, 1);
+});
+
+test('review-time supplier approval verifies the Tally Ledger without posting the purchase voucher', async () => {
+  const requests = [];
+  const responses = [
+    mockResponse(200, emptyLedgerList),
+    mockResponse(200, createdMasterResponse),
+    mockResponse(200, ledgerList('New Supplier', 'Sundry Creditors', '33AAABC1234D1Z5')),
+  ];
+  const result = await processApprovedMasterAction(
+    { port: 9000, tally_company: 'Sample Traders' },
+    { master_type: 'LEDGER', master_name: 'New Supplier', parent_group: 'Sundry Creditors', gstin: '33AAABC1234D1Z5' },
+    async (url, init) => { requests.push({ url, init }); return responses.shift(); },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.master.parent_group, 'Sundry Creditors');
+  assert.equal(requests.some((request) => request.init.body.includes('<VOUCHER')), false);
+  assert.equal(requests.filter((request) => request.init.body.includes('<LEDGER Action="Create">')).length, 1);
+});
+
+test('normalized existing Stock Item is reused instead of creating a duplicate', async () => {
+  const requests = [];
+  const result = await processApprovedMasterAction(
+    { port: 9000, tally_company: 'Sample Traders' },
+    { master_type: 'STOCK_ITEM', master_name: 'Tea—Powder 500 GM', parent_group: 'Primary', unit: 'PCS' },
+    async (url, init) => { requests.push({ url, init }); return mockResponse(200, itemList('Tea Powder 500 GM', 'PCS', 'Primary')); },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.master.master_name, 'Tea Powder 500 GM');
+  assert.equal(requests.some((request) => request.init.body.includes('<STOCKITEM Action="Create">')), false);
+});
+
+test('a matching supplier GSTIN under another Tally Ledger name blocks duplicate creation', async () => {
+  const requests = [];
+  const result = await processApprovedMasterAction(
+    { port: 9000, tally_company: 'Sample Traders' },
+    { master_type: 'LEDGER', master_name: 'Supplier Copy', parent_group: 'Sundry Creditors', gstin: '33AAABC1234D1Z5' },
+    async (url, init) => { requests.push({ url, init }); return mockResponse(200, ledgerList('Supplier Original', 'Sundry Creditors', '33AAABC1234D1Z5')); },
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.error_message, /already exists as "Supplier Original"/);
+  assert.equal(requests.some((request) => request.init.body.includes('<LEDGER Action="Create">')), false);
 });
 
 test('a user-approved Stock Item is created, verified, then the original voucher is resumed with the same identity', async () => {

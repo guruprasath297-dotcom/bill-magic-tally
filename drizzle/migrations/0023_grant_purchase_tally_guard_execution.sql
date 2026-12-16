@@ -1,0 +1,1 @@
+GRANT EXECUTE ON FUNCTION public.require_tally_stock_items_before_purchase_confirm() TO authenticated, service_role;

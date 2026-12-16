@@ -86,6 +86,7 @@ const MasterCreatedSchema = z.object({
   master_type: z.enum(["STOCK_ITEM", "LEDGER"]),
   name: z.string().trim().min(1).max(200),
   master_name: z.string().trim().min(1).max(200).optional(),
+  tally_guid: z.string().trim().max(100).optional(),
   parent: z.string().trim().max(200).optional(),
   parent_group: z.string().trim().max(200).optional(),
   unit: z.string().trim().max(60).optional(),
@@ -333,15 +334,157 @@ async function resolvePurchaseMasterSource(sb: Awaited<ReturnType<typeof admin>>
 async function cacheCreatedMaster(sb: Awaited<ReturnType<typeof admin>>, companyId: string, master: z.infer<typeof MasterCreatedSchema>) {
   const name = master.master_name || master.name;
   if (master.master_type === "STOCK_ITEM") {
-    await sb.from("tally_stock_items").upsert({
+    const { error } = await sb.from("tally_stock_items").upsert({
       company_id: companyId, name, parent_group: master.parent_group || master.parent || null,
       base_unit: master.unit ?? null, hsn_code: master.hsn_code ?? null, gst_rate: master.gst_rate ?? null,
+      tally_guid: master.tally_guid ?? null, is_active: true,
       synced_at: new Date().toISOString(),
     }, { onConflict: "company_id,name" });
+    if (error) throw new Error("Tally confirmed the Stock Item, but PurchaseFlow could not save its verified details.");
   } else {
-    await sb.from("tally_ledgers").upsert({
+    const { error } = await sb.from("tally_ledgers").upsert({
       company_id: companyId, name, parent_group: master.parent_group || master.parent || null,
+      tally_guid: master.tally_guid ?? null, is_active: true,
       gstin: master.gstin ?? null, synced_at: new Date().toISOString(),
     }, { onConflict: "company_id,name" });
+    if (error) throw new Error("Tally confirmed the Ledger, but PurchaseFlow could not save its verified details.");
   }
+}
+
+const MasterActionResultSchema = z.object({
+  action_id: z.string().uuid(),
+  result: z.enum(["CREATED", "FAILED"]),
+  master_created: MasterCreatedSchema.optional(),
+  error_message: z.string().trim().max(2000).optional(),
+  timestamp: z.string().datetime({ offset: true }),
+});
+
+function normalizedMasterName(value: string) {
+  return value.normalize("NFKC").toLocaleLowerCase().replace(/[\p{P}\p{S}]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Claims one explicitly approved master action at a time for this company's Bridge. */
+export async function handleMasterActionClaim(request: Request) {
+  const bridge = await authenticateBridge(request);
+  if (bridge instanceof Response) return bridge;
+  const sb = await admin();
+  const { data: settings, error: settingsError } = await sb.from("tally_settings")
+    .select("port, tally_company_name").eq("company_id", bridge.company_id).maybeSingle();
+  if (settingsError) return json({ error: "Could not read the selected Tally company." }, 500);
+  const companyName = settings?.tally_company_name?.trim();
+  if (!companyName) return json({ job: null, reason: "Select a TallyPrime company before creating masters." });
+
+  const staleBefore = new Date(Date.now() - STALE_LOCK_MS).toISOString();
+  const { data: processing, error: processingError } = await sb.from("tally_master_action_queue")
+    .select("id, claimed_at").eq("company_id", bridge.company_id).eq("status", "PROCESSING").maybeSingle();
+  if (processingError) return json({ error: "Could not check the pending Tally master action." }, 500);
+  if (processing) {
+    if (processing.claimed_at && processing.claimed_at < staleBefore) {
+      await sb.from("tally_master_action_queue").update({ status: "QUEUED", bridge_id: null, claimed_at: null })
+        .eq("id", processing.id).eq("company_id", bridge.company_id).eq("status", "PROCESSING");
+    } else {
+      return json({ job: null });
+    }
+  }
+
+  const { data: queued, error: queuedError } = await sb.from("tally_master_action_queue")
+    .select("id, purchase_id, master_type, master_name, master_key, source_company, action, attempts")
+    .eq("company_id", bridge.company_id).eq("status", "QUEUED").order("created_at").limit(20);
+  if (queuedError) return json({ error: "Could not load approved Tally master requests." }, 500);
+  for (const candidate of queued ?? []) {
+    const { data: purchase, error: purchaseError } = await sb.from("purchase_invoices")
+      .select("status").eq("id", candidate.purchase_id).eq("company_id", bridge.company_id).maybeSingle();
+    if (purchaseError) return json({ error: "Could not verify the purchase linked to the Tally master request." }, 500);
+    if (!purchase || purchase.status !== "PENDING_REVIEW") {
+      await sb.from("tally_master_action_queue").update({ status: "FAILED", last_error: "The bill is no longer under review. No Tally master was created.", completed_at: new Date().toISOString() })
+        .eq("id", candidate.id).eq("company_id", bridge.company_id).eq("status", "QUEUED");
+      continue;
+    }
+    if (!candidate.source_company || candidate.source_company !== companyName) {
+      await sb.from("tally_master_action_queue").update({ status: "FAILED", last_error: "The selected TallyPrime company changed. No master was created.", completed_at: new Date().toISOString() })
+        .eq("id", candidate.id).eq("company_id", bridge.company_id).eq("status", "QUEUED");
+      continue;
+    }
+    const action = ApprovedMasterActionSchema.safeParse(candidate.action);
+    const invalidSupplierGroup = action.success && action.data.master_type === "LEDGER" && normalizedMasterName(action.data.parent_group) !== normalizedMasterName("Sundry Creditors");
+    const invalidSupplierGstin = action.success && action.data.master_type === "LEDGER" && !!action.data.gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/i.test(action.data.gstin);
+    if (!action.success || action.data.master_type !== candidate.master_type || normalizedMasterName(action.data.master_name) !== candidate.master_key || invalidSupplierGroup || invalidSupplierGstin) {
+      await sb.from("tally_master_action_queue").update({ status: "FAILED", last_error: "The saved approval details are invalid; no Tally master was created.", completed_at: new Date().toISOString() })
+        .eq("id", candidate.id).eq("company_id", bridge.company_id).eq("status", "QUEUED");
+      continue;
+    }
+    const { data: claimed, error } = await sb.from("tally_master_action_queue").update({
+      status: "PROCESSING", bridge_id: bridge.id, claimed_at: new Date().toISOString(), attempts: candidate.attempts + 1,
+    }).eq("id", candidate.id).eq("company_id", bridge.company_id).eq("status", "QUEUED")
+      .select("id").maybeSingle();
+    if (error?.code === "23505") return json({ job: null });
+    if (error) return json({ error: "Could not claim the approved Tally master request." }, 500);
+    if (!claimed) continue;
+    return json({ job: {
+      id: candidate.id, purchase_id: candidate.purchase_id, port: settings?.port ?? 9000,
+      tally_company: companyName, action: action.data,
+    } });
+  }
+  return json({ job: null });
+}
+
+/** Records a result only from the company Bridge holding the active action lease. */
+export async function handleMasterActionResult(request: Request) {
+  const bridge = await authenticateBridge(request);
+  if (bridge instanceof Response) return bridge;
+  const parsed = MasterActionResultSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return json({ error: "Invalid Tally master action result." }, 400);
+  const result = parsed.data;
+  const sb = await admin();
+  const { data: action, error: readError } = await sb.from("tally_master_action_queue")
+    .select("id, company_id, purchase_id, master_type, master_name, master_key, source_company, action, status, bridge_id")
+    .eq("id", result.action_id).eq("company_id", bridge.company_id).maybeSingle();
+  if (readError) return json({ error: "Could not verify the Tally master request." }, 500);
+  if (!action) return json({ error: "Tally master request not found." }, 404);
+  if (action.status === "CREATED") return json({ ok: true, already_created: true });
+  if (action.status !== "PROCESSING" || action.bridge_id !== bridge.id) return json({ error: "This Tally master request is not assigned to this Bridge." }, 409);
+  const { data: settings } = await sb.from("tally_settings").select("tally_company_name").eq("company_id", bridge.company_id).maybeSingle();
+  if (!action.source_company || settings?.tally_company_name?.trim() !== action.source_company) {
+    return json({ error: "The selected TallyPrime company changed while the master was being created." }, 409);
+  }
+
+  if (result.result === "FAILED") {
+    const message = result.error_message?.trim() || "TallyPrime did not confirm the requested master.";
+    const { error } = await sb.from("tally_master_action_queue").update({
+      status: "FAILED", last_error: message, result: { error_message: message }, completed_at: result.timestamp, claimed_at: null,
+    }).eq("id", action.id).eq("company_id", bridge.company_id).eq("status", "PROCESSING").eq("bridge_id", bridge.id);
+    if (error) return json({ error: "Could not save the Tally master failure." }, 500);
+    return json({ ok: true, result: "FAILED", error_message: message });
+  }
+
+  const master = result.master_created;
+  if (!master || master.master_type !== action.master_type || normalizedMasterName(master.master_name || master.name) !== action.master_key) {
+    return json({ error: "The Bridge did not verify the approved Tally master identity." }, 400);
+  }
+  const approvedAction = ApprovedMasterActionSchema.safeParse(action.action);
+  if (!approvedAction.success) return json({ error: "The saved master approval details are invalid." }, 409);
+  const actualParent = master.parent_group || master.parent || "";
+  const normalizeDetail = (value: string | null | undefined) => value?.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase() ?? "";
+  const detailsMatch = master.master_type === "STOCK_ITEM"
+    ? normalizedMasterName(actualParent) === normalizedMasterName("Primary")
+      && normalizeDetail(master.unit) === normalizeDetail(approvedAction.data.unit)
+      && (!approvedAction.data.hsn_code || normalizeDetail(master.hsn_code) === normalizeDetail(approvedAction.data.hsn_code))
+    : normalizedMasterName(actualParent) === normalizedMasterName("Sundry Creditors")
+      && (!approvedAction.data.gstin || String(master.gstin ?? "").replace(/\s/g, "").toUpperCase() === approvedAction.data.gstin.replace(/\s/g, "").toUpperCase());
+  if (!detailsMatch) return json({ error: "TallyPrime's verified master details did not match the reviewed approval." }, 409);
+  try {
+    await cacheCreatedMaster(sb, bridge.company_id, master);
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : "Could not save the verified Tally master." }, 500);
+  }
+  const { data: updated, error } = await sb.from("tally_master_action_queue").update({
+    status: "CREATED", last_error: null, result: { master }, completed_at: result.timestamp, claimed_at: null,
+  }).eq("id", action.id).eq("company_id", bridge.company_id).eq("status", "PROCESSING").eq("bridge_id", bridge.id)
+    .select("id").maybeSingle();
+  if (error || !updated) return json({ error: "The verified master could not be marked complete." }, 500);
+  await sb.from("audit_logs").insert({
+    company_id: bridge.company_id, action: "TALLY_MASTER_CREATED", entity_type: "tally_master_action", entity_id: action.id,
+    metadata: { master_type: action.master_type, master_name: master.master_name || master.name, purchase_id: action.purchase_id },
+  });
+  return json({ ok: true, result: "CREATED", master_name: master.master_name || master.name });
 }

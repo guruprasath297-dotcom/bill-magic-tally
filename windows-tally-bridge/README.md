@@ -1,6 +1,6 @@
 # PurchaseFlow Tally Bridge for Windows
 
-The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFlow, retrieves confirmed purchases from that company's queue, sends each voucher to the local TallyPrime HTTP server, and reports the result. It never marks a purchase as synced unless TallyPrime reports at least one created or altered voucher and no import errors.
+The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFlow, verifies user-approved supplier and Stock Item creation requests while a bill is under review, then retrieves confirmed purchases, sends each voucher to the local TallyPrime HTTP server, and reports the result. It never marks a purchase as synced unless TallyPrime reports at least one created or altered voucher and no import errors.
 
 ## What is included
 
@@ -12,6 +12,7 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 - Optional Windows startup, disabled by default. When enabled, the bridge starts in the system tray after sign-in; closing the window while running hides it instead of stopping sync.
 - When Tally reports a missing Stock Item or Ledger, the bridge returns a structured “not found” result and leaves the purchase waiting in PurchaseFlow. It never creates a master on its own.
 - A master is created only after an authorized user approves it in PurchaseFlow and supplies the required group/unit details. The Bridge first checks for an exact existing master, validates Tally’s import reply, verifies the created master, and only then retries the original purchase once with the same idempotency reference.
+- During bill review, the Bridge also processes separately approved Supplier Ledger and Stock Item requests. It verifies the result before the item can be selected and before PurchaseFlow allows the purchase to be confirmed.
 
 ## Setup
 
@@ -20,10 +21,10 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 3. In PurchaseFlow, open **Tally Integration → Bridge management → Register Bridge**. Name this PC and copy the one-time token. Keep the token private; if it is lost, revoke this bridge and register another.
 4. Install from `PurchaseFlow-Tally-Bridge-Setup.exe`, or run `PurchaseFlow-Tally-Bridge.exe` directly. Paste the PurchaseFlow app address and one-time token, then choose **Save settings**. The saved token is encrypted on this Windows PC.
 5. Choose **Start bridge**. The bridge checks PurchaseFlow's configured local Tally port, recognizes the standard TallyPrime HTTP health response, and verifies the company list using Tally's Export/Collection XML request. Recent activity includes the actual HTTP, XML, timeout, or network diagnostic if a check fails.
-6. Confirm a reviewed purchase in PurchaseFlow. It appears in the sync queue; after TallyPrime confirms the voucher, its state becomes **Synced** and the voucher number is shown.
+6. In bill review, select existing Tally masters or explicitly approve any missing Supplier Ledger or Stock Item. Wait until PurchaseFlow shows TallyPrime confirmed each creation, then confirm the purchase. It appears in the sync queue; after TallyPrime confirms the voucher, its state becomes **Synced** and the voucher number is shown.
 7. If desired, enable **Start bridge when Windows starts** before saving settings. It is off by default.
 
-If an import needs a missing Ledger or Stock Item, open the purchase in PurchaseFlow and choose an existing master or explicitly approve a new one. The Bridge never creates masters from a Tally error alone. Tally rejection details remain visible, the purchase stays pending for resolution, and a purchase is never reported successful just because the network request returned HTTP 200.
+If an import needs a missing Ledger or Stock Item after review, open the purchase in PurchaseFlow and choose an existing master or explicitly approve a new one. The Bridge never creates masters from a Tally error alone. Tally rejection details remain visible, the purchase stays pending for resolution, and a purchase is never reported successful just because the network request returned HTTP 200.
 
 The bridge reports distinct local check outcomes including **CONNECTED**, **TALLY_ERROR**, **HTTP_ERROR**, **INVALID_RESPONSE**, and **CONNECTION_FAILED**. The configured PurchaseFlow port is used; `9000` is only the default when no port is configured.
 

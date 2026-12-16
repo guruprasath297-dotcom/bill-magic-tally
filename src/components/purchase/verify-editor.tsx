@@ -17,7 +17,9 @@ import { formatINR } from "@/lib/company";
 import { cn } from "@/lib/utils";
 import { rankTallyMasterMatches } from "@/lib/tally/master-matching";
 import { findLinkedPurchaseFlowSupplier, tallySupplierLedgerValidationError } from "@/lib/tally/supplier-matching";
+import { missingTallyStockLineNumbers } from "@/lib/tally/master-actions";
 import { TallyMasterPicker, type TallyMasterPickerOption } from "@/components/tally/tally-master-picker";
+import { PurchaseMasterCreation } from "./purchase-master-creation";
 
 type Field = { value: string | number | null; confidence: number };
 export type TaxType = "CGST_SGST" | "IGST" | "NONE" | "UNKNOWN";
@@ -53,6 +55,7 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
 }) {
   const navigate = useNavigate();
   const [h, setH] = useState(init.header);
+  const [supplierNameConflictReviewed, setSupplierNameConflictReviewed] = useState(false);
   const linkedSupplier = suppliers.find((supplier) => supplier.id === h.supplier_id) ?? null;
   const linkedSupplierDetails = linkedSupplier
     ? [linkedSupplier.address, linkedSupplier.phone, linkedSupplier.email, linkedSupplier.state].filter((value): value is string => !!value?.trim()).join(" · ")
@@ -135,11 +138,14 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
   function validate(): string | null {
     const supplierLedgerError = tallySupplierLedgerValidationError(h.tally_ledger_name);
     if (supplierLedgerError) return supplierLedgerError;
+    if (init.supplierHint?.method === "NAME_MISMATCH" && !supplierNameConflictReviewed) return "The bill supplier name differs from the Tally Ledger name. Check and select the correct Ledger before confirming.";
     if (!h.invoice_number.trim()) return "Enter the invoice number.";
     if (!h.invoice_date) return "Enter the invoice date.";
     if (!rows.length) return "Add at least one item.";
     const bad = rows.findIndex((r) => !r.product_id);
     if (bad >= 0) return `Line ${bad + 1}: choose a product.`;
+    const missingTallyLines = missingTallyStockLineNumbers(rows);
+    if (missingTallyLines.length) return `Line ${missingTallyLines[0]}: select an existing Tally Stock Item or wait for its approved creation to be verified.`;
     const q = rows.findIndex((r) => r.quantity <= 0 || r.rate <= 0);
     if (q >= 0) return `Line ${q + 1}: quantity and rate must be above zero.`;
     if (totals.grand_total <= 0) return "Enter the invoice grand total.";
@@ -183,6 +189,7 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
               placeholder="Select existing Tally supplier" searchPlaceholder="Search Tally supplier Ledgers…"
               onSelect={(name, option) => {
                 const linkedSupplier = option ? findLinkedPurchaseFlowSupplier(option, suppliers) : null;
+                setSupplierNameConflictReviewed(true);
                 setH({
                   ...h,
                   supplier_id: linkedSupplier?.id ?? null,
@@ -194,10 +201,22 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
               }}
             />
           </div>
+          {init.supplierHint?.method === "NAME_MISMATCH" && h.tally_ledger_name && (
+            <Alert variant="destructive" className="mt-2">
+              <AlertTitle>Supplier name needs review</AlertTitle>
+              <AlertDescription>The bill says “{init.extracted.supplier_name ?? "not visible"}”, but Tally’s GSTIN match is “{h.tally_ledger_name}”. Select the correct Ledger to confirm the name difference.</AlertDescription>
+            </Alert>
+          )}
           <p className="mt-1 text-xs text-muted-foreground">
             On bill: {init.extracted.supplier_name ?? "not visible"}{init.extracted.gstin ? ` · GSTIN ${init.extracted.gstin}` : ""}
           </p>
-          {!h.tally_ledger_name && init.supplierHint?.method !== "MATCHED" && (
+          {init.supplierHint?.method === "TALLY_NAME" && h.tally_ledger_name && (
+            <Alert className="mt-2">
+              <AlertTitle>Supplier selected by exact name</AlertTitle>
+              <AlertDescription>The bill GSTIN was not available, so this unique Tally Ledger was matched by name. Verify its GSTIN before confirming.</AlertDescription>
+            </Alert>
+          )}
+          {!h.tally_ledger_name && !["MATCHED", "TALLY_GSTIN", "TALLY_NAME"].includes(init.supplierHint?.method ?? "") && (
             <Alert variant={init.supplierHint?.method === "LOOKUP_FAILED" ? "destructive" : "default"} className="mt-2">
               <AlertTitle>{init.supplierHint?.method === "LOOKUP_FAILED" ? "Could not verify the supplier Ledger" : "Choose an existing Tally supplier Ledger"}</AlertTitle>
               <AlertDescription>
@@ -206,12 +225,26 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
                   : init.supplierHint?.method === "AMBIGUOUS"
                     ? "More than one Tally supplier matched this GSTIN. Select the correct Ledger manually."
                     : init.supplierHint?.method === "NOT_FOUND"
-                      ? "No existing Sundry Creditors Ledger matched the bill GSTIN. Select an existing Tally Ledger; PurchaseFlow will not create a supplier."
+                      ? init.extracted.gstin
+                        ? "Supplier ledger not found for the bill GSTIN. Select an existing Tally Ledger or review and approve a new one below."
+                        : "Supplier ledger not found by exact name. Search existing Tally Ledgers or review and approve a new one below."
                       : init.supplierHint?.method === "GSTIN_UNAVAILABLE"
-                        ? "The bill GSTIN was not readable enough to match automatically. Select an existing Tally supplier Ledger."
+                        ? "The bill GSTIN was not readable enough to match automatically. Search existing Ledgers by name, or review and approve a new one below."
                         : "A verified snapshot for the selected Tally company is required before matching suppliers."}
               </AlertDescription>
             </Alert>
+          )}
+          {!h.tally_ledger_name && hasSelectedTallySnapshot && init.supplierHint?.method !== "LOOKUP_FAILED" && (
+            <div className="mt-2">
+              <PurchaseMasterCreation
+                companyId={init.companyId} purchaseId={init.purchaseId} masterType="LEDGER"
+                initialName={init.extracted.supplier_name ?? ""} initialGstin={init.extracted.gstin}
+                onCreated={(master) => {
+                  setH({ ...h, supplier_id: null, tally_ledger_name: master.master_name ?? master.name, tally_supplier_gstin: master.gstin ?? null, stale_tally_ledger_name: null });
+                  setDirty(true);
+                }}
+              />
+            </div>
           )}
           {h.stale_tally_ledger_name && <p className="mt-1 text-xs text-destructive">Previous Ledger “{h.stale_tally_ledger_name}” is no longer active under Sundry Creditors. Choose a current Tally supplier.</p>}
           {linkedSupplierDetails && <p className="mt-1 text-xs text-muted-foreground">Linked PurchaseFlow details: {linkedSupplierDetails}</p>}
@@ -296,6 +329,21 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
                             </Button>
                           ) : null;
                         })()}
+                        {!r.tally_stock_item_name && hasSelectedTallySnapshot && (
+                          <div className="mt-2 space-y-2">
+                            <p className="text-xs text-muted-foreground">No Tally Stock Item is selected for this line. Search the full Tally list first; if it is missing, review and approve creation here.</p>
+                            <PurchaseMasterCreation
+                              key={`${r.key}-${r.raw_product_name ?? r.product_name ?? "item"}`}
+                              companyId={init.companyId} purchaseId={init.purchaseId} masterType="STOCK_ITEM"
+                              initialName={r.raw_product_name ?? r.product_name ?? ""} initialUnit={r.unit} initialHsn={r.hsn}
+                              onCreated={(master) => setRow(r.key, {
+                                tally_stock_item_name: master.master_name ?? master.name,
+                                unit: master.unit ?? r.unit,
+                                previous_tally_stock_item_name: null,
+                              }, "tally_stock_item_name", false)}
+                            />
+                          </div>
+                        )}
                       </div>
                     </TableCell>
                     <TableCell>{num(r.quantity, (n) => setRow(r.key, { quantity: n }, "quantity"))}<Verify show={lowR(r, "quantity")} /></TableCell>

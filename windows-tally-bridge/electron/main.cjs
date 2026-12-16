@@ -1,18 +1,20 @@
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, processPurchaseWithStockRecovery, synchronizeTallyMasters, makeResult, newRequestId } = require('./core.cjs');
+const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, processApprovedMasterAction, processPurchaseWithStockRecovery, synchronizeTallyMasters, makeResult, newRequestId } = require('./core.cjs');
 
-const BRIDGE_VERSION = '1.1.1';
+const BRIDGE_VERSION = '1.2.0';
 const HEARTBEAT_MS = 45_000;
 const POLL_MS = 7_000;
 const MASTER_SYNC_POLL_MS = 30_000;
+const MASTER_ACTION_POLL_MS = 7_000;
 const REQUEST_TIMEOUT_MS = 20_000;
 let mainWindow;
 let running = false;
 let abortController;
 let lastHeartbeatAt = 0;
 let lastMasterSyncPollAt = 0;
+let lastMasterActionPollAt = 0;
 let savedConfig = null;
 let tray = null;
 let isQuitting = false;
@@ -170,6 +172,26 @@ async function processMasterSync(config, job) {
   }
 }
 
+async function processApprovedMasterActionJob(config, job) {
+  const typeLabel = job.action?.master_type === 'LEDGER' ? 'supplier Ledger' : 'Stock Item';
+      sendEvent('info', `Processing your approved ${typeLabel} request: ${job.action?.master_name || 'unnamed master'}.`);
+  const outcome = await processApprovedMasterAction(job, job.action, globalThis.fetch, (message) => sendEvent('info', message));
+  const result = await apiRequest(config, '/api/public/tally-bridge/master-actions', {
+    method: 'POST',
+    body: JSON.stringify({
+      action_id: job.id,
+      result: outcome.ok ? 'CREATED' : 'FAILED',
+      ...(outcome.ok ? { master_created: outcome.master } : { error_message: outcome.error_message }),
+      timestamp: new Date().toISOString(),
+    }),
+  });
+  if (result?.result === 'CREATED' || result?.already_created === true) {
+    sendEvent('success', `TallyPrime verified ${typeLabel} “${result.master_name || outcome.master?.name || job.action.master_name}”.`);
+  } else {
+    sendEvent('failure', `TallyPrime did not verify ${typeLabel} “${job.action.master_name}”: ${outcome.error_message || result?.error_message || 'No master was created.'}`);
+  }
+}
+
 async function tick(config) {
   if (Date.now() - lastHeartbeatAt >= HEARTBEAT_MS) {
     sendEvent('info', 'Checking PurchaseFlow connection.');
@@ -182,6 +204,14 @@ async function tick(config) {
     await sendHeartbeat(config, tally);
   }
   if (await deliverPending(config)) return;
+  if (Date.now() - lastMasterActionPollAt >= MASTER_ACTION_POLL_MS) {
+    lastMasterActionPollAt = Date.now();
+    const { job: masterAction } = await apiRequest(config, '/api/public/tally-bridge/master-actions', { method: 'GET' });
+    if (masterAction) {
+      await processApprovedMasterActionJob(config, masterAction);
+      return;
+    }
+  }
   const { jobs = [] } = await apiRequest(config, '/api/public/tally-bridge/jobs?limit=1', { method: 'GET' });
   const job = jobs[0];
   if (job) {

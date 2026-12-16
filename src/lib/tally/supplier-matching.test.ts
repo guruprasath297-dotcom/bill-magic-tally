@@ -38,11 +38,30 @@ test("an exact Tally GSTIN may link only one compatible existing local supplier 
   assert.equal(result.tally_supplier_gstin, "33AAABC1234D1Z5");
 });
 
-test("no GSTIN, a missing snapshot, no match, or multiple ledgers never auto-selects a supplier", () => {
+test("an exact supplier name is the secondary match only when the bill has no GSTIN", () => {
+  const matched = matchTallySupplierByGstin("", true, [ledger("Supplier A")], [], "supplier-a");
+  assert.equal(matched.status, "MATCHED");
+  assert.equal(matched.method, "TALLY_NAME");
+  assert.equal(matched.tally_ledger_name, "Supplier A");
   assert.equal(matchTallySupplierByGstin("", true, [ledger("Supplier A")], []).status, "GSTIN_UNAVAILABLE");
+  assert.equal(matchTallySupplierByGstin("", true, [ledger("Supplier A"), ledger("SUPPLIER-A")], [], "Supplier A").status, "AMBIGUOUS");
   assert.equal(matchTallySupplierByGstin("33AAABC1234D1Z5", false, [ledger("Supplier A")], []).status, "SNAPSHOT_UNAVAILABLE");
   assert.equal(matchTallySupplierByGstin("33AAABC1234D1Z5", true, [ledger("Supplier A")], []).status, "NOT_FOUND");
   assert.equal(matchTallySupplierByGstin("33AAABC1234D1Z5", true, [ledger("Supplier A", "SUNDRY CREDITORS", "33AAABC1234D1Z5"), ledger("Supplier B", "SUNDRY CREDITORS", "33AAABC1234D1Z5")], []).status, "AMBIGUOUS");
+});
+
+test("the scanned supplier name is checked after an exact Tally GSTIN match", () => {
+  const result = matchTallySupplierByGstin("33AAABC1234D1Z5", true, [ledger("Supplier A", "SUNDRY CREDITORS", "33AAABC1234D1Z5")], [], "Different Supplier");
+  assert.equal(result.status, "NAME_MISMATCH");
+  assert.equal(result.method, "TALLY_GSTIN");
+  assert.equal(result.tally_ledger_name, "Supplier A");
+  assert.equal(result.name_match, false);
+});
+
+test("a supplied GSTIN conflict prevents automatic name-only matching", () => {
+  const result = matchTallySupplierByGstin("33AAABC1234D1Z5", true, [ledger("Supplier A")], [], "Supplier A");
+  assert.equal(result.status, "NOT_FOUND");
+  assert.equal(result.tally_ledger_name, null);
 });
 
 test("manual supplier linking prefers a unique saved Tally mapping and avoids duplicate local suppliers", () => {

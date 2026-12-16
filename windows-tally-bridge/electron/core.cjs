@@ -203,6 +203,11 @@ function normalizeStockIdentity(value) {
   return String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+function normalizeTallyMasterName(value) {
+  return String(value ?? '').normalize('NFKC').toLocaleLowerCase()
+    .replace(/[\p{P}\p{S}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function buildStockItemNamesRequest(tallyCompany) {
   const company = typeof tallyCompany === 'string' && tallyCompany.trim()
     ? `<SVCURRENTCOMPANY>${xmlEscape(tallyCompany)}</SVCURRENTCOMPANY>`
@@ -534,8 +539,8 @@ async function createApprovedMaster(job, action, fetchImpl, onActivity = () => {
   const configuredCompany = typeof job.tally_company === 'string' ? job.tally_company.trim() : '';
   const type = action.master_type;
   const name = String(action.master_name ?? '').trim();
-  if (type === 'STOCK_ITEM' && !configuredCompany) {
-    return { ok: false, error: 'The Tally company is not configured in PurchaseFlow. Select the correct company before creating this Stock Item.', response: null };
+  if (!configuredCompany) {
+    return { ok: false, error: 'The Tally company is not configured in PurchaseFlow. Select the correct company before creating this master.', response: null };
   }
   const tallyCompany = configuredCompany || null;
   if (type === 'STOCK_ITEM' && normalizeStockIdentity(action.parent_group) !== normalizeStockIdentity(DEFAULT_STOCK_GROUP)) {
@@ -558,18 +563,31 @@ async function createApprovedMaster(job, action, fetchImpl, onActivity = () => {
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Could not verify the master in TallyPrime.', response: null };
   }
-  const exact = existing.find((row) => row.name === name);
+  const normalizedName = normalizeTallyMasterName(name);
+  const sameName = existing.filter((row) => normalizeTallyMasterName(row.name) === normalizedName);
+  if (sameName.length > 1) return { ok: false, error: `TallyPrime returned more than one master matching "${name}". No duplicate was created.`, response: null };
+  const exact = sameName[0];
+  if (type === 'LEDGER' && expected.gstin) {
+    const sameGstin = existing.filter((row) =>
+      normalizeTallyMasterName(row.parent) === normalizeTallyMasterName('Sundry Creditors') &&
+      String(row.gstin ?? '').replace(/\s/g, '').toUpperCase() === String(expected.gstin).replace(/\s/g, '').toUpperCase(),
+    );
+    const conflicting = sameGstin.find((row) => normalizeTallyMasterName(row.name) !== normalizedName);
+    if (conflicting) {
+      return { ok: false, error: `A Sundry Creditors Ledger with this GSTIN already exists as "${conflicting.name}". Select that existing Ledger instead; no duplicate was created.`, response: null };
+    }
+  }
   if (exact) {
     const matches = type === 'STOCK_ITEM'
       ? normalizeStockIdentity(exact.unit) === normalizeStockIdentity(expected.unit) && normalizeStockIdentity(exact.parent) === normalizeStockIdentity(expected.parent)
         && (!expected.hsn_code || normalizeStockIdentity(exact.hsn_code) === normalizeStockIdentity(expected.hsn_code))
         && (!expected.description || normalizeStockIdentity(exact.description) === normalizeStockIdentity(expected.description))
       : normalizeStockIdentity(exact.parent) === normalizeStockIdentity(expected.parent) && (!expected.gstin || normalizeStockIdentity(exact.gstin) === normalizeStockIdentity(expected.gstin));
-    if (!matches) return { ok: false, error: `TallyPrime already has "${name}" with different group, unit, HSN, description, or GSTIN details. No duplicate or alteration was attempted.`, response: null };
+    if (!matches) return { ok: false, error: `TallyPrime already has a name-matching master "${exact.name}" with different group, unit, HSN, description, or GSTIN details. No duplicate or alteration was attempted.`, response: null };
     onActivity(`${type === 'STOCK_ITEM' ? 'Stock Item' : 'Ledger'} "${name}" already exists with the approved details; duplicate creation skipped.`);
     return { ok: true, created: false, master: type === 'STOCK_ITEM'
-      ? { ...expected, unit: exact.unit, parent: exact.parent, ...(exact.hsn_code ? { hsn_code: exact.hsn_code } : {}), ...(exact.description ? { description: exact.description } : {}), master_type: type }
-      : { ...expected, master_type: type } };
+      ? { ...expected, name: exact.name, master_name: exact.name, unit: exact.unit, parent: exact.parent, parent_group: exact.parent, tally_guid: exact.tally_guid || undefined, ...(exact.hsn_code ? { hsn_code: exact.hsn_code } : {}), ...(exact.description ? { description: exact.description } : {}), master_type: type }
+      : { ...expected, name: exact.name, master_name: exact.name, parent: exact.parent, parent_group: exact.parent, gstin: exact.gstin || null, tally_guid: exact.tally_guid || undefined, master_type: type } };
   }
 
   let stockItemAction = action;
@@ -626,22 +644,33 @@ async function createApprovedMaster(job, action, fetchImpl, onActivity = () => {
   if (!createResponse.ok || !parsed.ok || parsed.created + parsed.altered === 0) {
     return { ok: false, error: parsed.errors.join('; ') || 'TallyPrime did not confirm that it created the approved master.', response: createResponse.text };
   }
+  let verifiedMaster;
   try {
     const verified = await readTallyMasters(port, type, tallyCompany, fetchImpl);
-    const createdMaster = verified.find((row) => row.name === name);
-    const matches = createdMaster && (type === 'STOCK_ITEM'
-      ? normalizeStockIdentity(createdMaster.unit) === normalizeStockIdentity(expected.unit) && normalizeStockIdentity(createdMaster.parent) === normalizeStockIdentity(expected.parent)
-        && (!expected.hsn_code || normalizeStockIdentity(createdMaster.hsn_code) === normalizeStockIdentity(expected.hsn_code))
-        && (!expected.description || normalizeStockIdentity(createdMaster.description) === normalizeStockIdentity(expected.description))
-      : normalizeStockIdentity(createdMaster.parent) === normalizeStockIdentity(expected.parent) && (!expected.gstin || normalizeStockIdentity(createdMaster.gstin) === normalizeStockIdentity(expected.gstin)));
+    verifiedMaster = verified.find((row) => normalizeTallyMasterName(row.name) === normalizedName);
+    const matches = verifiedMaster && (type === 'STOCK_ITEM'
+      ? normalizeStockIdentity(verifiedMaster.unit) === normalizeStockIdentity(expected.unit) && normalizeStockIdentity(verifiedMaster.parent) === normalizeStockIdentity(expected.parent)
+        && (!expected.hsn_code || normalizeStockIdentity(verifiedMaster.hsn_code) === normalizeStockIdentity(expected.hsn_code))
+        && (!expected.description || normalizeStockIdentity(verifiedMaster.description) === normalizeStockIdentity(expected.description))
+      : normalizeStockIdentity(verifiedMaster.parent) === normalizeStockIdentity(expected.parent) && (!expected.gstin || normalizeStockIdentity(verifiedMaster.gstin) === normalizeStockIdentity(expected.gstin)));
     if (!matches) return { ok: false, error: `TallyPrime did not confirm the approved ${type === 'STOCK_ITEM' ? 'Stock Item' : 'Ledger'} with the exact group and details after import.`, response: createResponse.text };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'TallyPrime could not verify the approved master after import.', response: createResponse.text };
   }
   onActivity(`TallyPrime confirmed the approved ${type === 'STOCK_ITEM' ? 'Stock Item' : 'Ledger'} "${name}".`);
   return { ok: true, created: true, master: type === 'STOCK_ITEM'
-    ? { ...expected, ...stockItemAction, name, master_name: name, master_type: type }
-    : { ...expected, ...action, master_type: type } };
+    ? { ...expected, ...stockItemAction, name: verifiedMaster.name, master_name: verifiedMaster.name, tally_guid: verifiedMaster.tally_guid || undefined, master_type: type }
+    : { ...expected, ...action, name: verifiedMaster.name, master_name: verifiedMaster.name, tally_guid: verifiedMaster.tally_guid || undefined, master_type: type } };
+}
+
+async function processApprovedMasterAction(job, action, fetchImpl = globalThis.fetch, onActivity = () => {}) {
+  try {
+    const result = await createApprovedMaster(job, action, fetchImpl, onActivity);
+    if (!result.ok) return { ok: false, error_message: String(result.error || 'TallyPrime did not confirm the requested master.').slice(0, 2000) };
+    return { ok: true, master: result.master };
+  } catch (error) {
+    return { ok: false, error_message: (error instanceof Error ? error.message : 'TallyPrime master creation failed.').slice(0, 2000) };
+  }
 }
 
 async function suggestTallyMasters(job, masterType, fetchImpl) {
@@ -1033,4 +1062,4 @@ function newRequestId() {
   return crypto.randomUUID();
 }
 
-module.exports = { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, buildStockItemNamesRequest, buildUnitNamesRequest, buildStockGroupNamesRequest, buildStockItemImportRequest, buildLedgerImportRequest, buildLedgerNamesRequest, buildMasterCollectionRequest, extractMasterRows, extractStockItems, extractLedgers, readTallyMasterSet, synchronizeTallyMasters, withStockItemUnit, processPurchaseWithStockRecovery, makeResult, newRequestId };
+module.exports = { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, parseTallyResponse, buildStockItemNamesRequest, buildUnitNamesRequest, buildStockGroupNamesRequest, buildStockItemImportRequest, buildLedgerImportRequest, buildLedgerNamesRequest, buildMasterCollectionRequest, extractMasterRows, extractStockItems, extractLedgers, readTallyMasterSet, synchronizeTallyMasters, withStockItemUnit, processApprovedMasterAction, processPurchaseWithStockRecovery, makeResult, newRequestId };

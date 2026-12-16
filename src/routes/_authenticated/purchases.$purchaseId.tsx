@@ -42,7 +42,7 @@ const ACTION_LABEL: Record<string, string> = {
   PURCHASE_CONFIRMED: "Purchase confirmed", STOCK_UPDATED: "Stock updated", PURCHASE_CANCELLED: "Purchase cancelled",
 };
 type F = { value: string | number | null; confidence: number };
-type Ex = { ai?: Record<string, F> & { tax_type?: TaxType; totals?: Record<string, F> }; supplier_match?: { supplier_id: string | null; name: string | null; method: string; status?: string; tally_ledger_name?: string | null; tally_supplier_gstin?: string | null }; supplier_gstin?: string | null } | null;
+type Ex = { ai?: Record<string, F> & { tax_type?: TaxType; totals?: Record<string, F> }; supplier_match?: { supplier_id: string | null; name: string | null; method: string; status?: string; name_match?: boolean | null; tally_ledger_name?: string | null; tally_supplier_gstin?: string | null }; supplier_gstin?: string | null } | null;
 
 function readMasterResolution(value: unknown): MasterResolution | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -261,7 +261,9 @@ function PurchaseDetail() {
     supplierHint: ex?.supplier_match ? {
       supplier_id: ex.supplier_match.supplier_id,
       name: ex.supplier_match.name,
-      method: ex.supplier_match.status
+      method: ex.supplier_match.name_match === false ? "NAME_MISMATCH" : ex.supplier_match.status === "MATCHED"
+        ? (ex.supplier_match.method ?? "MATCHED")
+        : ex.supplier_match.status
         ?? (ex.supplier_match.tally_ledger_name ? "MATCHED" : tallySourceQ.data?.hasCurrentSnapshot ? (ex.supplier_gstin ? "NOT_FOUND" : "GSTIN_UNAVAILABLE") : "SNAPSHOT_UNAVAILABLE"),
     } : { supplier_id: null, name: null, method: tallySourceQ.data?.hasCurrentSnapshot ? (ex?.supplier_gstin ? "NOT_FOUND" : "GSTIN_UNAVAILABLE") : "SNAPSHOT_UNAVAILABLE" },
   } : null;

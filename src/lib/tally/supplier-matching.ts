@@ -13,12 +13,13 @@ export type SupplierIdentity = {
 };
 
 export type TallySupplierMatch = {
-  status: "MATCHED" | "NOT_FOUND" | "AMBIGUOUS" | "GSTIN_UNAVAILABLE" | "SNAPSHOT_UNAVAILABLE" | "LOOKUP_FAILED";
-  method: "TALLY_GSTIN" | "NONE";
+  status: "MATCHED" | "NAME_MISMATCH" | "NOT_FOUND" | "AMBIGUOUS" | "GSTIN_UNAVAILABLE" | "SNAPSHOT_UNAVAILABLE" | "LOOKUP_FAILED";
+  method: "TALLY_GSTIN" | "TALLY_NAME" | "NONE";
   supplier_id: string | null;
   name: string | null;
   tally_ledger_name: string | null;
   tally_supplier_gstin: string | null;
+  name_match?: boolean | null;
 };
 
 export const TALLY_SUPPLIER_LEDGER_REQUIRED = "Select an existing Tally supplier Ledger under Sundry Creditors.";
@@ -29,6 +30,9 @@ export function tallySupplierLedgerValidationError(ledgerName: string | null | u
 
 const normalizedName = (value: string | null | undefined) =>
   value?.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase() ?? "";
+
+const normalizedSupplierName = (value: string | null | undefined) =>
+  value?.normalize("NFKC").toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").replace(/\s+/g, " ").trim() ?? "";
 
 export function normalizeGstin(value: string | null | undefined) {
   return value?.toUpperCase().replace(/\s/g, "") ?? "";
@@ -70,13 +74,25 @@ export function matchTallySupplierByGstin(
   hasCurrentSnapshot: boolean,
   ledgers: readonly TallySupplierLedger[],
   suppliers: readonly SupplierIdentity[],
+  supplierName?: string | null,
 ): TallySupplierMatch {
   const normalizedGstin = normalizeGstin(gstin);
   if (!hasCurrentSnapshot) {
     return { status: "SNAPSHOT_UNAVAILABLE", method: "NONE", supplier_id: null, name: null, tally_ledger_name: null, tally_supplier_gstin: null };
   }
   if (!normalizedGstin) {
-    return { status: "GSTIN_UNAVAILABLE", method: "NONE", supplier_id: null, name: null, tally_ledger_name: null, tally_supplier_gstin: null };
+    const normalizedName = normalizedSupplierName(supplierName);
+    if (!normalizedName) return { status: "GSTIN_UNAVAILABLE", method: "NONE", supplier_id: null, name: null, tally_ledger_name: null, tally_supplier_gstin: null };
+    const nameMatches = ledgers.filter((ledger) => isTallySupplierLedger(ledger) && normalizedSupplierName(ledger.name) === normalizedName);
+    if (nameMatches.length > 1) return { status: "AMBIGUOUS", method: "NONE", supplier_id: null, name: null, tally_ledger_name: null, tally_supplier_gstin: null };
+    const namedLedger = nameMatches[0];
+    if (!namedLedger) return { status: "NOT_FOUND", method: "NONE", supplier_id: null, name: null, tally_ledger_name: null, tally_supplier_gstin: null };
+    const linkedSupplier = findLinkedPurchaseFlowSupplier(namedLedger, suppliers);
+    return {
+      status: "MATCHED", method: "TALLY_NAME", supplier_id: linkedSupplier?.id ?? null,
+      name: namedLedger.name, tally_ledger_name: namedLedger.name,
+      tally_supplier_gstin: namedLedger.gstin ? normalizeGstin(namedLedger.gstin) : null, name_match: true,
+    };
   }
 
   const creditors = ledgers.filter(isTallySupplierLedger);
@@ -92,16 +108,19 @@ export function matchTallySupplierByGstin(
     return { status: "NOT_FOUND", method: "NONE", supplier_id: null, name: null, tally_ledger_name: null, tally_supplier_gstin: null };
   }
 
+  const nameMatch = supplierName?.trim() ? normalizedSupplierName(supplierName) === normalizedSupplierName(ledger.name) : null;
+
   const linkedSuppliers = suppliers.filter((supplier) =>
     normalizedName(supplier.tally_ledger_name) === normalizedName(ledger.name) &&
     (!normalizeGstin(supplier.gstin) || normalizeGstin(supplier.gstin) === normalizedGstin),
   );
   return {
-    status: "MATCHED",
+    status: nameMatch === false ? "NAME_MISMATCH" : "MATCHED",
     method: "TALLY_GSTIN",
     supplier_id: linkedSuppliers.length === 1 ? linkedSuppliers[0]?.id ?? null : null,
     name: ledger.name,
     tally_ledger_name: ledger.name,
     tally_supplier_gstin: ledger.gstin ? normalizeGstin(ledger.gstin) : null,
+    name_match: nameMatch,
   };
 }

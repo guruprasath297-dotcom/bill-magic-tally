@@ -120,6 +120,62 @@
       "when": 1797312312679,
       "tag": "0016_store_tally_supplier_ledger_on_purchase",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797427163147,
+      "tag": "0017_create_tally_master_action_queue",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797427185134,
+      "tag": "0018_index_tally_master_action_queue",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797427380935,
+      "tag": "0019_bind_master_actions_to_tally_company",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797427584529,
+      "tag": "0020_serialize_tally_master_creation_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797427629899,
+      "tag": "0021_allow_cancelling_queued_tally_master_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797427671828,
+      "tag": "0022_require_tally_stock_items_before_confirmation",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797427692222,
+      "tag": "0023_grant_purchase_tally_guard_execution",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797427783157,
+      "tag": "0024_protect_purchases_with_active_master_actions",
+      "breakpoints": true
     }
   ]
 }

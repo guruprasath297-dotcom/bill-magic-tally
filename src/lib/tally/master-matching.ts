@@ -1,4 +1,5 @@
-import { normalizeName, similarity } from "@/lib/invoice-checks";
+import { similarity } from "@/lib/invoice-checks";
+import { normalizeTallyMasterKey } from "./master-actions";
 
 export type TallyMasterOption = { name: string };
 export type TallyMasterSuggestion<T extends TallyMasterOption> = { master: T; score: number };
@@ -9,8 +10,8 @@ export function rankTallyMasterMatches<T extends TallyMasterOption>(rawName: str
   const search = rawName?.trim() ?? "";
   if (!search) return { exact: null as T | null, suggestions: [] as TallyMasterSuggestion<T>[] };
 
-  const normalized = normalizeName(search);
-  const exact = masters.find((master) => normalizeName(master.name) === normalized) ?? null;
+  const normalized = normalizeTallyMasterKey(search);
+  const exact = masters.find((master) => normalizeTallyMasterKey(master.name) === normalized) ?? null;
   if (exact) return { exact, suggestions: [] as TallyMasterSuggestion<T>[] };
 
   const suggestions = masters

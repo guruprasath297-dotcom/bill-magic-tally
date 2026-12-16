@@ -80,7 +80,27 @@ export const processPurchaseInvoice = createServerFn({ method: "POST" })
     } else if (!hasCurrentSnapshot) {
       supplierMatch = matchTallySupplierByGstin(gstin, false, [], []);
     } else if (!gstin) {
-      supplierMatch = matchTallySupplierByGstin(gstin, true, [], []);
+      const supplierName = String(x.supplier_name.value ?? "").trim();
+      const escapedName = supplierName.replace(/[\\%_]/g, "\\$&");
+      const nameResult = supplierName
+        ? await sb.from("tally_ledgers").select("name, parent_group, gstin, is_active")
+          .eq("company_id", inv.company_id).eq("is_active", true).ilike("parent_group", "SUNDRY CREDITORS")
+          .ilike("name", escapedName).limit(10)
+        : { data: [], error: null };
+      if (nameResult.error) {
+        supplierMatch = { ...supplierMatch, status: "LOOKUP_FAILED" };
+      } else {
+        creditorLedgers = nameResult.data ?? [];
+        supplierMatch = matchTallySupplierByGstin(gstin, true, creditorLedgers, [], supplierName);
+        if (supplierMatch.status === "MATCHED" && supplierMatch.tally_ledger_name) {
+          const localResult = await sb.from("suppliers").select("id, name, gstin, tally_ledger_name")
+            .eq("company_id", inv.company_id).eq("active", true).eq("tally_ledger_name", supplierMatch.tally_ledger_name);
+          if (!localResult.error) {
+            suppliersForLedger = localResult.data ?? [];
+            supplierMatch = matchTallySupplierByGstin(gstin, true, creditorLedgers, suppliersForLedger, supplierName);
+          }
+        }
+      }
     } else {
       const directLedgerResult = await sb.from("tally_ledgers").select("name, parent_group, gstin, is_active")
         .eq("company_id", inv.company_id).eq("is_active", true).ilike("parent_group", "SUNDRY CREDITORS").eq("gstin", gstin);
@@ -88,7 +108,7 @@ export const processPurchaseInvoice = createServerFn({ method: "POST" })
       if (directLedgerResult.error) {
         supplierMatch = { ...supplierMatch, status: "LOOKUP_FAILED" };
       } else {
-        supplierMatch = matchTallySupplierByGstin(gstin, true, creditorLedgers, []);
+        supplierMatch = matchTallySupplierByGstin(gstin, true, creditorLedgers, [], x.supplier_name.value);
         if (supplierMatch.status === "MATCHED" && supplierMatch.tally_ledger_name) {
           const localResult = await sb.from("suppliers").select("id, name, gstin, tally_ledger_name")
             .eq("company_id", inv.company_id).eq("active", true).eq("tally_ledger_name", supplierMatch.tally_ledger_name);
@@ -96,7 +116,7 @@ export const processPurchaseInvoice = createServerFn({ method: "POST" })
             console.error("Could not load optional PurchaseFlow details for the matched Tally supplier Ledger", localResult.error);
           } else {
             suppliersForLedger = localResult.data ?? [];
-            supplierMatch = matchTallySupplierByGstin(gstin, true, creditorLedgers, suppliersForLedger);
+            supplierMatch = matchTallySupplierByGstin(gstin, true, creditorLedgers, suppliersForLedger, x.supplier_name.value);
           }
         }
       }

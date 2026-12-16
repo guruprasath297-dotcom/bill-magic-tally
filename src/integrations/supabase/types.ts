@@ -968,6 +968,96 @@ export type Database = {
           },
         ]
       }
+      tally_master_action_queue: {
+        Row: {
+          action: NonNullable<Json>
+          attempts: number
+          bridge_id: string | null
+          claimed_at: string | null
+          company_id: string
+          completed_at: string | null
+          created_at: string
+          id: string
+          last_error: string | null
+          master_key: string
+          master_name: string
+          master_type: string
+          purchase_id: string
+          requested_by: string
+          result: Json | null
+          source_company: string | null
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: NonNullable<Json>
+          attempts?: number
+          bridge_id?: string | null
+          claimed_at?: string | null
+          company_id: string
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          last_error?: string | null
+          master_key: string
+          master_name: string
+          master_type: string
+          purchase_id: string
+          requested_by: string
+          result?: Json | null
+          source_company?: string | null
+          status?: string
+        }
+        Update: {
+          action?: NonNullable<Json>
+          attempts?: number
+          bridge_id?: string | null
+          claimed_at?: string | null
+          company_id?: string
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          last_error?: string | null
+          master_key?: string
+          master_name?: string
+          master_type?: string
+          purchase_id?: string
+          requested_by?: string
+          result?: Json | null
+          source_company?: string | null
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_master_action_queue_bridge_id_fkey"
+            columns: ["bridge_id"]
+            isOneToOne: false
+            referencedRelation: "tally_bridges"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tally_master_action_queue_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tally_master_action_queue_purchase_id_fkey"
+            columns: ["purchase_id"]
+            isOneToOne: false
+            referencedRelation: "purchase_invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tally_master_action_queue_requested_by_fkey"
+            columns: ["requested_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tally_master_sync_runs: {
         Row: {
           bridge_id: string | null
