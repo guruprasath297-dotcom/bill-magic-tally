@@ -331,7 +331,7 @@ export function VerifyEditor({ init, suppliers, products, tallyStockItems, tally
                         })()}
                         {!r.tally_stock_item_name && hasSelectedTallySnapshot && (
                           <div className="mt-2 space-y-2">
-                            <p className="text-xs text-muted-foreground">No Tally Stock Item is selected for this line. Search the full Tally list first; if it is missing, review and approve creation here.</p>
+                            <p className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Stock item not found yet.</span> Search the full Tally list first; if it is missing, review and approve creation here.</p>
                             <PurchaseMasterCreation
                               key={`${r.key}-${r.raw_product_name ?? r.product_name ?? "item"}`}
                               companyId={init.companyId} purchaseId={init.purchaseId} masterType="STOCK_ITEM"

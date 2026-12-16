@@ -21,5 +21,6 @@
 - [x] Diagnose Tally purchase import responses, preserve raw replies, guard uncertain retries against duplicates, and package portable Windows x64 Bridge 1.1.1
 - [x] Use active Tally Sundry Creditors as the Purchase supplier source, match by exact Tally GSTIN first and exact name only when the bill GSTIN is absent, save the selected ledger identity, and never auto-create local suppliers
 - [x] Add review-time approval for missing Tally supplier Ledgers and Stock Items; wait for Bridge verification before confirming, prevent duplicate creations, and require active Tally Stock Item mappings
+- [x] Package portable Windows x64 Bridge 1.2.0 with review-time Tally supplier and Stock Item creation verification
 - [ ] Apply the user's Purchase A/C selection as the selected Tally company's purchase-ledger mapping
 - [ ] Verify master sync and purchase flow against the user's live TallyPrime company (requires the user's Windows PC and TallyPrime)
