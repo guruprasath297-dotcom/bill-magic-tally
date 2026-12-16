@@ -176,6 +176,20 @@
       "when": 1797427783157,
       "tag": "0024_protect_purchases_with_active_master_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797430750331,
+      "tag": "0025_tally_purchase_sync_diagnostics",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797430772100,
+      "tag": "0026_optimize_tally_purchase_sync_diagnostics",
+      "breakpoints": true
     }
   ]
 }

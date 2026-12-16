@@ -3,6 +3,7 @@ import { z } from "zod";
 import { preparePurchasePayload } from "./index";
 import { applyTallyStockUnitMappings, loadPurchaseInput } from "./load";
 import { parseImportResponse, verifyBridgeReportedResult } from "./responseParser";
+import { classifyTallySyncDiagnostic, readTallyImportDetails } from "./sync-diagnostics";
 import { DEFAULT_LEDGERS } from "./voucherBuilder";
 import type { TallyMode } from "./types";
 
@@ -25,7 +26,13 @@ async function loadPurchaseWithTallyUnits(sb: Awaited<ReturnType<typeof admin>>,
   return applyTallyStockUnitMappings(purchase, masters ?? []);
 }
 
-export type Bridge = { id: string; company_id: string; name: string };
+export type Bridge = {
+  id: string;
+  company_id: string;
+  name: string;
+  bridge_version: string | null;
+  tally_company: string | null;
+};
 
 /** Validates the bearer token: must match an un-revoked bridge. */
 export async function authenticateBridge(request: Request): Promise<Bridge | Response> {
@@ -33,9 +40,46 @@ export async function authenticateBridge(request: Request): Promise<Bridge | Res
   const token = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
   if (!/^tb_[a-f0-9]{64}$/.test(token)) return json({ error: "Invalid bridge token." }, 401);
   const sb = await admin();
-  const { data } = await sb.from("tally_bridges").select("id, company_id, name, revoked_at").eq("token_hash", hashToken(token)).maybeSingle();
+  const { data } = await sb.from("tally_bridges").select("id, company_id, name, bridge_version, tally_company, revoked_at").eq("token_hash", hashToken(token)).maybeSingle();
   if (!data || data.revoked_at) return json({ error: "Invalid or revoked bridge token." }, 401);
-  return { id: data.id, company_id: data.company_id, name: data.name };
+  return { id: data.id, company_id: data.company_id, name: data.name, bridge_version: data.bridge_version, tally_company: data.tally_company };
+}
+
+async function createPendingPurchaseDiagnostic(
+  sb: Awaited<ReturnType<typeof admin>>,
+  bridge: Bridge,
+  input: {
+    companyId: string;
+    purchaseId: string;
+    queueId: string;
+    attemptNumber: number;
+    requestFormat: TallyMode;
+    tallyPort: number;
+    targetCompany: string | null;
+    failureReason: string | null;
+  },
+) {
+  const requestedAt = new Date().toISOString();
+  const { error } = await sb.from("tally_purchase_sync_diagnostics").upsert({
+    company_id: input.companyId,
+    purchase_id: input.purchaseId,
+    queue_id: input.queueId,
+    attempt_number: input.attemptNumber,
+    bridge_id: bridge.id,
+    bridge_name: bridge.name,
+    bridge_version: bridge.bridge_version,
+    requested_at: requestedAt,
+    tally_host: "127.0.0.1",
+    tally_port: input.tallyPort,
+    target_company: input.targetCompany,
+    bridge_active_company: bridge.tally_company,
+    connection_status: "UNKNOWN",
+    request_format: input.requestFormat,
+    status: "VERIFICATION_REQUIRED",
+    failure_reason: input.failureReason,
+    updated_at: requestedAt,
+  }, { onConflict: "company_id,purchase_id,attempt_number" });
+  if (error) console.error("Could not start the Tally purchase diagnostic record", error);
 }
 
 const HeartbeatSchema = z.object({
@@ -159,14 +203,36 @@ export async function handleFetchJobs(request: Request) {
       const input = await loadPurchaseWithTallyUnits(sb, b.company_id, r.purchase_id);
       const prep = preparePurchasePayload(input, mode, settings?.tally_company_name ?? null, ledgerMappings);
       if (!prep.ok) {
+        await createPendingPurchaseDiagnostic(sb, b, {
+          companyId: b.company_id,
+          purchaseId: r.purchase_id,
+          queueId: r.id,
+          attemptNumber: r.attempts + 1,
+          requestFormat: mode,
+          tallyPort: settings?.port ?? 9000,
+          targetCompany: settings?.tally_company_name ?? null,
+          failureReason: `The voucher was not sent to TallyPrime: ${prep.errors.join(" ")}`,
+        });
         await sb.from("tally_sync_queue").update({ status: "FAILED", last_error: prep.errors.join(" "), locked_at: null }).eq("id", r.id);
         continue;
       }
+      await createPendingPurchaseDiagnostic(sb, b, {
+        companyId: b.company_id,
+        purchaseId: r.purchase_id,
+        queueId: r.id,
+        attemptNumber: r.attempts + 1,
+        requestFormat: mode,
+        tallyPort: settings?.port ?? 9000,
+        targetCompany: settings?.tally_company_name ?? null,
+        failureReason: "Waiting for the Bridge to report the exact Tally request and response.",
+      });
       await sb.from("audit_logs").insert({ company_id: b.company_id, action: "TALLY_SYNC_STARTED", entity_type: "purchase", entity_id: r.purchase_id, metadata: { bridge: b.name, attempt: r.attempts + 1 } });
       jobs.push({
         job_id: r.id, purchase_id: r.purchase_id, idempotency_key: r.idempotency_key, mode,
         attempt_number: r.attempts + 1,
         port: settings?.port ?? 9000, payload: prep.payload, tally_company: settings?.tally_company_name ?? null,
+        bridge_active_company: b.tally_company,
+        bridge_version: b.bridge_version,
         ...(ApprovedMasterActionSchema.safeParse((r.tally_response as { approved_master_action?: unknown } | null)?.approved_master_action).success
           ? { master_action: ApprovedMasterActionSchema.parse((r.tally_response as { approved_master_action?: unknown }).approved_master_action) }
           : {}),
@@ -174,7 +240,18 @@ export async function handleFetchJobs(request: Request) {
         stock_items: input.items.map((item) => ({ stock_item_name: item.stockItemName || item.name, unit: item.unit })),
       });
     } catch (e) {
-      await sb.from("tally_sync_queue").update({ status: "FAILED", last_error: e instanceof Error ? e.message : "Could not prepare voucher.", locked_at: null }).eq("id", r.id);
+      const failureReason = e instanceof Error ? e.message : "Could not prepare voucher.";
+      await createPendingPurchaseDiagnostic(sb, b, {
+        companyId: b.company_id,
+        purchaseId: r.purchase_id,
+        queueId: r.id,
+        attemptNumber: r.attempts + 1,
+        requestFormat: mode,
+        tallyPort: settings?.port ?? 9000,
+        targetCompany: settings?.tally_company_name ?? null,
+        failureReason: `The voucher was not sent to TallyPrime: ${failureReason}`,
+      });
+      await sb.from("tally_sync_queue").update({ status: "FAILED", last_error: failureReason, locked_at: null }).eq("id", r.id);
     }
   }
   return json({ jobs });
@@ -192,6 +269,21 @@ const TallyImportSummarySchema = z.object({
   response_truncated: z.boolean().optional(),
 });
 
+const TallyDiagnosticSchema = z.object({
+  tally_host: z.string().max(100),
+  tally_port: z.number().int().min(1).max(65535),
+  connection_status: z.enum(["CONNECTED", "FAILED", "UNKNOWN"]),
+  request_started_at: z.string().datetime({ offset: true }),
+  response_received_at: z.string().datetime({ offset: true }).nullable(),
+  http_status: z.number().int().min(100).max(599).nullable(),
+  request_payload: z.string().max(2_000_000),
+  request_format: z.enum(["XML", "JSON", "JSONEX"]),
+  target_company: z.string().max(200).nullable(),
+  bridge_active_company: z.string().max(200).nullable(),
+  bridge_version: z.string().max(40).nullable(),
+  response_truncated: z.boolean(),
+});
+
 const ResultSchema = z.object({
   purchase_id: z.string().uuid(),
   idempotency_key: z.string().min(1).max(200),
@@ -203,9 +295,98 @@ const ResultSchema = z.object({
   tally_response: z.unknown().optional(),
   tally_import_summary: TallyImportSummarySchema.optional(),
   tally_response_truncated: z.boolean().optional(),
+  tally_diagnostic: TallyDiagnosticSchema.optional(),
   error_message: z.string().max(2000).nullable().optional(),
   timestamp: z.string().datetime({ offset: true }),
 });
+
+type PurchaseSyncResult = z.infer<typeof ResultSchema>;
+type DiagnosticSaveOptions = {
+  finalResult: "SUCCESS" | "FAILED";
+  failureReason: string | null;
+  responseSummary?: PurchaseSyncResult["tally_import_summary"] | null;
+  responseTruncated?: boolean;
+  statusOverride?: "SUPPLIER_LEDGER_ERROR" | "STOCK_ITEM_ERROR";
+  voucherImport?: boolean;
+};
+
+/** Saves the purchase-attempt outcome without changing voucher or retry decisions. */
+async function savePurchaseSyncDiagnostic(
+  sb: Awaited<ReturnType<typeof admin>>,
+  bridge: Bridge,
+  queue: { id: string; company_id: string; attempts: number },
+  result: PurchaseSyncResult,
+  options: DiagnosticSaveOptions,
+) {
+  const isVoucherImport = options.voucherImport !== false;
+  const diagnostic = isVoucherImport ? result.tally_diagnostic : undefined;
+  const rawResponse = isVoucherImport && typeof result.tally_response === "string" ? result.tally_response : null;
+  const truncated = options.responseTruncated === true || diagnostic?.response_truncated === true || result.tally_response_truncated === true || result.tally_import_summary?.response_truncated === true;
+  const httpStatus = diagnostic?.http_status ?? null;
+  const connectionStatus: "CONNECTED" | "FAILED" | "UNKNOWN" = diagnostic?.connection_status
+    ?? (rawResponse ? "CONNECTED" : result.result === "FAILED" ? "FAILED" : "UNKNOWN");
+  const failureReason = options.failureReason ?? result.error_message ?? null;
+  const [{ data: settings }, { data: purchase }] = await Promise.all([
+    sb.from("tally_settings").select("connection_mode, port, tally_company_name").eq("company_id", queue.company_id).maybeSingle(),
+    sb.from("purchase_invoices").select("tally_supplier_ledger_name").eq("company_id", queue.company_id).eq("id", result.purchase_id).maybeSingle(),
+  ]);
+  const detailedImport = readTallyImportDetails(rawResponse);
+  const importResults = detailedImport ?? (options.responseSummary ? {
+    status: options.responseSummary.status,
+    created: options.responseSummary.created,
+    altered: options.responseSummary.altered,
+    deleted: null,
+    errors: options.responseSummary.errors,
+    cancelled: options.responseSummary.cancelled,
+    exceptions: options.responseSummary.exceptions,
+    last_vchid: options.responseSummary.voucher_number,
+    line_errors: options.responseSummary.line_errors,
+  } : null);
+  const status = options.statusOverride ?? classifyTallySyncDiagnostic({
+    result: options.finalResult,
+    rawResponse,
+    httpStatus,
+    connectionStatus,
+    failureReason,
+    responseTruncated: truncated,
+    ...(purchase?.tally_supplier_ledger_name !== undefined ? { supplierLedgerName: purchase.tally_supplier_ledger_name } : {}),
+  });
+  const voucherNumber = detailedImport?.last_vchid
+    ?? (result.tally_voucher_number && !/^0+$/.test(result.tally_voucher_number) ? result.tally_voucher_number : null);
+  const now = new Date().toISOString();
+  const row = {
+    company_id: queue.company_id,
+    purchase_id: result.purchase_id,
+    queue_id: queue.id,
+    attempt_number: result.attempt_number ?? queue.attempts,
+    bridge_id: bridge.id,
+    bridge_name: bridge.name,
+    bridge_version: diagnostic?.bridge_version ?? bridge.bridge_version,
+    requested_at: diagnostic?.request_started_at ?? now,
+    request_started_at: diagnostic?.request_started_at ?? null,
+    response_received_at: diagnostic?.response_received_at ?? null,
+    completed_at: result.timestamp,
+    tally_host: diagnostic?.tally_host ?? "127.0.0.1",
+    tally_port: diagnostic?.tally_port ?? settings?.port ?? 9000,
+    target_company: diagnostic?.target_company ?? settings?.tally_company_name ?? null,
+    bridge_active_company: diagnostic?.bridge_active_company ?? bridge.tally_company,
+    connection_status: connectionStatus,
+    request_format: diagnostic?.request_format ?? settings?.connection_mode ?? "XML",
+    ...(diagnostic ? { request_payload: diagnostic.request_payload } : {}),
+    http_status: httpStatus,
+    raw_response: rawResponse,
+    response_truncated: truncated,
+    import_results: importResults as never,
+    voucher_number: voucherNumber,
+    status,
+    failure_reason: failureReason,
+    updated_at: now,
+  };
+  const { error } = await sb.from("tally_purchase_sync_diagnostics").upsert(row, {
+    onConflict: "company_id,purchase_id,attempt_number",
+  });
+  if (error) console.error("Could not save the Tally purchase diagnostic result", error);
+}
 
 export async function handleJobResult(request: Request) {
   const b = await authenticateBridge(request);
@@ -220,8 +401,21 @@ export async function handleJobResult(request: Request) {
   if (!q) return json({ error: "Job not found." }, 404);
   if (q.idempotency_key !== d.idempotency_key) return json({ error: "Idempotency key does not match." }, 409);
   if (q.status === "SYNCED") return json({ ok: true, already_synced: true });
-  if (d.attempt_number != null && d.attempt_number !== q.attempts) return json({ ok: true, ignored_stale: true });
-  if (q.status === "READY") return json({ ok: true, ignored_stale: true });
+  if (q.status === "READY" || (d.attempt_number != null && d.attempt_number !== q.attempts)) {
+    if (d.attempt_number != null) {
+      const staleMasterStatus = d.result === "MASTER_CREATE_FAILED" && d.master_resolution
+        ? d.master_resolution.master_type === "LEDGER" ? "SUPPLIER_LEDGER_ERROR" as const : "STOCK_ITEM_ERROR" as const
+        : undefined;
+      await savePurchaseSyncDiagnostic(sb, b, q, d, {
+        finalResult: d.result === "SUCCESS" ? "SUCCESS" : "FAILED",
+        failureReason: d.error_message ?? null,
+        responseSummary: d.tally_import_summary ?? null,
+        ...(d.tally_response_truncated !== undefined ? { responseTruncated: d.tally_response_truncated } : {}),
+        ...(staleMasterStatus ? { statusOverride: staleMasterStatus, voucherImport: false } : {}),
+      });
+    }
+    return json({ ok: true, ignored_stale: true });
+  }
   if (q.status === "WAITING_FOR_MASTER_RESOLUTION") return json({ ok: true, result: d.result, already_waiting: true });
   if (q.status === "FAILED" && (d.attempt_number == null || d.attempt_number === q.attempts)) return json({ ok: true, result: "FAILED", already_failed: true });
   if (q.status !== "SYNCING" || q.bridge_id !== b.id) return json({ error: "This job is not assigned to this bridge." }, 409);
@@ -239,6 +433,14 @@ export async function handleJobResult(request: Request) {
       }
     }
     if (d.master_created) await cacheCreatedMaster(sb, b.company_id, d.master_created);
+    const masterDiagnosticStatus = d.result === "MASTER_CREATE_FAILED"
+      ? d.master_resolution.master_type === "LEDGER" ? "SUPPLIER_LEDGER_ERROR" as const : "STOCK_ITEM_ERROR" as const
+      : null;
+    await savePurchaseSyncDiagnostic(sb, b, q, d, {
+      finalResult: "FAILED",
+      failureReason: d.error_message ?? d.master_resolution.message,
+      ...(masterDiagnosticStatus ? { statusOverride: masterDiagnosticStatus, voucherImport: false } : { voucherImport: true }),
+    });
     const source = await resolvePurchaseMasterSource(sb, b.company_id, d.purchase_id, d.master_resolution.master_type, d.master_resolution.requested_name);
     const resolution = {
       ...d.master_resolution,
@@ -271,6 +473,12 @@ export async function handleJobResult(request: Request) {
   const responseSummary = parsedTallyResponse?.summary ?? d.tally_import_summary ?? null;
   const bridgeVoucherNumber = d.tally_voucher_number?.trim() ?? "";
   const voucherNumber = parsedTallyResponse?.voucherNumber ?? (bridgeVoucherNumber && !/^0+$/.test(bridgeVoucherNumber) ? bridgeVoucherNumber : null);
+  await savePurchaseSyncDiagnostic(sb, b, q, d, {
+    finalResult,
+    failureReason: finalResult === "FAILED" ? failureMessage : null,
+    responseSummary,
+    responseTruncated,
+  });
   if (finalResult === "SUCCESS") {
     await sb.from("tally_sync_queue").update({ status: "SYNCED", last_error: null, tally_response: response, synced_at: d.timestamp, locked_at: null }).eq("id", q.id);
     await sb.from("purchase_invoices").update({ tally_voucher_number: voucherNumber, tally_response: response, synced_at: d.timestamp })

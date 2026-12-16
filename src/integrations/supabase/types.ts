@@ -1171,6 +1171,115 @@ export type Database = {
           },
         ]
       }
+      tally_purchase_sync_diagnostics: {
+        Row: {
+          attempt_number: number
+          bridge_active_company: string | null
+          bridge_id: string | null
+          bridge_name: string | null
+          bridge_version: string | null
+          company_id: string
+          completed_at: string | null
+          connection_status: string
+          created_at: string
+          failure_reason: string | null
+          http_status: number | null
+          id: string
+          import_results: Json | null
+          purchase_id: string
+          queue_id: string
+          raw_response: string | null
+          request_format: string
+          request_payload: string | null
+          request_started_at: string | null
+          requested_at: string
+          response_received_at: string | null
+          response_truncated: boolean
+          status: string
+          tally_host: string
+          tally_port: number
+          target_company: string | null
+          updated_at: string
+          voucher_number: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          attempt_number: number
+          bridge_active_company?: string | null
+          bridge_id?: string | null
+          bridge_name?: string | null
+          bridge_version?: string | null
+          company_id: string
+          completed_at?: string | null
+          connection_status?: string
+          created_at?: string
+          failure_reason?: string | null
+          http_status?: number | null
+          id?: string
+          import_results?: Json | null
+          purchase_id: string
+          queue_id: string
+          raw_response?: string | null
+          request_format: string
+          request_payload?: string | null
+          request_started_at?: string | null
+          requested_at?: string
+          response_received_at?: string | null
+          response_truncated?: boolean
+          status?: string
+          tally_host?: string
+          tally_port?: number
+          target_company?: string | null
+          updated_at?: string
+          voucher_number?: string | null
+        }
+        Update: {
+          attempt_number?: number
+          bridge_active_company?: string | null
+          bridge_id?: string | null
+          bridge_name?: string | null
+          bridge_version?: string | null
+          company_id?: string
+          completed_at?: string | null
+          connection_status?: string
+          created_at?: string
+          failure_reason?: string | null
+          http_status?: number | null
+          id?: string
+          import_results?: Json | null
+          purchase_id?: string
+          queue_id?: string
+          raw_response?: string | null
+          request_format?: string
+          request_payload?: string | null
+          request_started_at?: string | null
+          requested_at?: string
+          response_received_at?: string | null
+          response_truncated?: boolean
+          status?: string
+          tally_host?: string
+          tally_port?: number
+          target_company?: string | null
+          updated_at?: string
+          voucher_number?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tally_purchase_sync_diagnostics_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tally_purchase_sync_diagnostics_purchase_id_fkey"
+            columns: ["purchase_id"]
+            isOneToOne: false
+            referencedRelation: "purchase_invoices"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tally_settings: {
         Row: {
           bridge_last_seen_at: string | null

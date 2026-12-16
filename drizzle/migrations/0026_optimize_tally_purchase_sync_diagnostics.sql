@@ -1,0 +1,3 @@
+CREATE INDEX tally_purchase_sync_diagnostics_purchase_id_idx ON public.tally_purchase_sync_diagnostics (purchase_id);
+DROP POLICY "Company members view Tally purchase diagnostics" ON public.tally_purchase_sync_diagnostics;
+CREATE POLICY "Company members view Tally purchase diagnostics" ON public.tally_purchase_sync_diagnostics FOR SELECT TO authenticated USING (company_id = (select public.current_company_id()));

@@ -21,6 +21,8 @@ import { MasterResolutionPanel, type MasterResolution } from "@/components/tally
 import { rankTallyMasterMatches } from "@/lib/tally/master-matching";
 import { isCurrentTallyMasterSnapshot } from "@/lib/tally/master-search";
 import { findLinkedPurchaseFlowSupplier } from "@/lib/tally/supplier-matching";
+import { PurchaseSyncDiagnosticPanel } from "@/components/tally/purchase-sync-diagnostic";
+import { TALLY_SYNC_DIAGNOSTIC_LABELS, type TallySyncDiagnosticStatus } from "@/lib/tally/sync-diagnostics";
 
 export const Route = createFileRoute("/_authenticated/purchases/$purchaseId")({
   head: () => ({
@@ -82,22 +84,24 @@ function PurchaseDetail() {
   const q = useQuery({
     queryKey: ["purchase", purchaseId],
     queryFn: async () => {
-      const [inv, items, files, moves, audit, log, tallyQueue] = await Promise.all([
+      const [inv, items, files, moves, audit, log, tallyQueue, tallyDiagnostics] = await Promise.all([
         supabase.from("purchase_invoices").select("*, suppliers(name, gstin, address, state, phone)").eq("id", purchaseId).single(),
         supabase.from("purchase_items").select("*, products(name, unit, hsn, gst_percent, tally_stock_item_name)").eq("purchase_id", purchaseId).order("line_number"),
         supabase.from("purchase_invoice_files").select("storage_path, mime_type, file_name, page_number").eq("purchase_id", purchaseId).order("page_number"),
         supabase.from("stock_movements").select("id, movement_type, quantity, balance_before, balance_after, created_at, products(name)").eq("purchase_id", purchaseId).order("created_at"),
         supabase.from("audit_logs").select("id, action, metadata, created_at, user_id").eq("entity_id", purchaseId).order("created_at", { ascending: false }),
         supabase.from("ai_processing_logs").select("error").eq("purchase_id", purchaseId).order("created_at", { ascending: false }).limit(1),
-        supabase.from("tally_sync_queue").select("status, tally_response").eq("purchase_id", purchaseId).maybeSingle(),
+        supabase.from("tally_sync_queue").select("status, tally_response, last_error, updated_at, attempts").eq("purchase_id", purchaseId).maybeSingle(),
+        supabase.from("tally_purchase_sync_diagnostics").select("*").eq("purchase_id", purchaseId).order("attempt_number", { ascending: false }),
       ]);
       if (inv.error) throw inv.error;
       if (tallyQueue.error) throw tallyQueue.error;
+      if (tallyDiagnostics.error) throw tallyDiagnostics.error;
       const paths = (files.data ?? []).map((f) => f.storage_path);
       const signed = paths.length ? (await supabase.storage.from("purchase-invoices").createSignedUrls(paths, 3600)).data ?? [] : [];
       return {
         inv: inv.data, items: items.data ?? [], moves: moves.data ?? [], audit: audit.data ?? [], lastError: log.data?.[0]?.error ?? null,
-        tallyQueue: tallyQueue.data,
+        tallyQueue: tallyQueue.data, tallyDiagnostics: tallyDiagnostics.data ?? [],
         files: (files.data ?? []).map((f, i) => ({ ...f, url: signed[i]?.signedUrl ?? null })),
       };
     },
@@ -211,7 +215,7 @@ function PurchaseDetail() {
 
   if (q.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (q.error || !q.data) return <Alert variant="destructive"><AlertTitle>Couldn't load this purchase</AlertTitle></Alert>;
-  const { inv, items, files, moves, audit, lastError, tallyQueue } = q.data;
+  const { inv, items, files, moves, audit, lastError, tallyQueue, tallyDiagnostics } = q.data;
   const ex = inv.extraction as unknown as Ex;
   const editable = canWrite && EDITABLE.includes(inv.status);
   const supplier = inv.suppliers as { name: string; gstin: string | null } | null;
@@ -225,6 +229,10 @@ function PurchaseDetail() {
   const savedLedgerName = inv.tally_supplier_ledger_name
     ?? ex?.supplier_match?.tally_ledger_name
     ?? null;
+  const latestSyncDiagnostic = ["READY", "SYNCING"].includes(tallyQueue?.status ?? "") ? null : tallyDiagnostics[0];
+  const displayedTallyStatus = latestSyncDiagnostic
+    ? TALLY_SYNC_DIAGNOSTIC_LABELS[latestSyncDiagnostic.status as TallySyncDiagnosticStatus]
+    : tallyLabel(inv.tally_status);
   const activeTallyLedger = tallyLedgersQ.data?.find((row) => row.name === savedLedgerName) ?? null;
   const linkedSupplier = activeTallyLedger ? findLinkedPurchaseFlowSupplier(activeTallyLedger, suppliersQ.data ?? []) : null;
   const init: EditorInit | null = m?.company ? {
@@ -279,7 +287,7 @@ function PurchaseDetail() {
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={inv.status === "CONFIRMED" ? "default" : inv.status === "CANCELLED" || inv.status === "AI_PROCESSING_FAILED" ? "destructive" : "secondary"}>{inv.status.replace(/_/g, " ")}</Badge>
-            <Badge variant={inv.tally_status === "FAILED" ? "destructive" : "outline"}>Tally: {tallyLabel(inv.tally_status)}</Badge>
+            <Badge variant={latestSyncDiagnostic?.status === "VERIFICATION_REQUIRED" || inv.tally_status === "FAILED" ? "destructive" : "outline"}>Tally: {displayedTallyStatus}</Badge>
             {editable && <Button variant="outline" size="sm" onClick={runAI} disabled={running}>{ex ? <RefreshCw className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />} {ex ? "Read again" : "Read with AI"}</Button>}
             {canWrite && inv.status !== "CANCELLED" && !["SYNCED", "SYNCING"].includes(inv.tally_status) && (
               <AlertDialog>
@@ -311,6 +319,14 @@ function PurchaseDetail() {
           onResolved={() => { refresh(); void qc.invalidateQueries({ queryKey: ["tally"] }); }}
         />
       )}
+      {(inv.status === "CONFIRMED" || tallyDiagnostics.length > 0 || tallyQueue?.status === "FAILED") && <PurchaseSyncDiagnosticPanel
+        diagnostics={tallyDiagnostics}
+        queueStatus={tallyQueue?.status ?? null}
+        legacyResponse={tallyQueue?.tally_response ?? null}
+        legacyError={tallyQueue?.status === "FAILED" && !tallyDiagnostics.length ? tallyQueue.last_error : null}
+        legacyAttemptNumber={tallyQueue?.attempts ?? null}
+        legacyUpdatedAt={tallyQueue?.updated_at ?? null}
+      />}
       {inv.status === "AI_PROCESSING_FAILED" && !running && (
         <Alert variant="destructive"><AlertTriangle className="h-4 w-4" /><AlertTitle>AI couldn't read this bill</AlertTitle><AlertDescription>{lastError ?? "Unknown error."} You can try again or enter the details below manually.</AlertDescription></Alert>
       )}

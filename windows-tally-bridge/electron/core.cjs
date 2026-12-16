@@ -692,35 +692,56 @@ function importFailure(error, prefix = '') {
   const message = error?.name === 'TimeoutError' || error?.name === 'AbortError'
     ? 'TallyPrime did not respond within the time limit.'
     : error instanceof Error ? error.message : 'Could not reach TallyPrime on the configured local port.';
-  return { ok: false, created: 0, altered: 0, errors: [`${prefix}${message}`], voucherNumber: null, response: null, missingMaster: null };
+  return {
+    ok: false, created: 0, altered: 0, errors: [`${prefix}${message}`], voucherNumber: null, response: null, missingMaster: null,
+    ...(error && typeof error === 'object' && error.tallyDiagnostic ? { diagnostic: error.tallyDiagnostic } : {}),
+  };
 }
 
 const MAX_TALLY_RESPONSE_CHARS = 200_000;
 
 async function sendPurchaseImport(job, fetchImpl) {
-  const response = await fetchImpl(`http://127.0.0.1:${normalizeTallyPort(job.port)}`, {
-    method: 'POST',
-    headers: { 'content-type': job.mode === 'XML' ? 'text/xml; charset=utf-8' : 'application/json; charset=utf-8', accept: 'application/xml, text/xml, application/json' },
-    body: job.payload,
-    signal: AbortSignal.timeout(60_000),
-  });
-  const responseText = await response.text();
-  const parsed = parseTallyResponse(responseText);
-  if (!response.ok) {
-    parsed.ok = false;
-    parsed.errors.unshift(`TallyPrime returned HTTP ${response.status}.${safeResponsePreview(responseText) ? ` Response: ${safeResponsePreview(responseText)}` : ''}`);
-  }
-  const responseTruncated = responseText.length > MAX_TALLY_RESPONSE_CHARS;
-  if (responseTruncated) {
-    parsed.ok = false;
-    parsed.summary.response_truncated = true;
-    parsed.errors.push(`TallyPrime's raw response exceeded ${MAX_TALLY_RESPONSE_CHARS} characters and was truncated; check the Purchase Register before retrying.`);
-  }
-  return {
-    ...parsed,
-    response: responseText.slice(0, MAX_TALLY_RESPONSE_CHARS),
-    ...(responseTruncated ? { responseTruncated: true } : {}),
+  const port = normalizeTallyPort(job.port);
+  const diagnostic = {
+    host: '127.0.0.1', port, connectionStatus: 'UNKNOWN', httpStatus: null,
+    requestStartedAt: new Date().toISOString(), responseReceivedAt: null,
+    requestPayload: String(job.payload ?? ''), responseTruncated: false,
   };
+  try {
+    const response = await fetchImpl(`http://127.0.0.1:${port}`, {
+      method: 'POST',
+      headers: { 'content-type': job.mode === 'XML' ? 'text/xml; charset=utf-8' : 'application/json; charset=utf-8', accept: 'application/xml, text/xml, application/json' },
+      body: job.payload,
+      signal: AbortSignal.timeout(60_000),
+    });
+    diagnostic.httpStatus = response.status;
+    diagnostic.connectionStatus = 'CONNECTED';
+    const responseText = await response.text();
+    diagnostic.responseReceivedAt = new Date().toISOString();
+    const parsed = parseTallyResponse(responseText);
+    if (!response.ok) {
+      parsed.ok = false;
+      parsed.errors.unshift(`TallyPrime returned HTTP ${response.status}.${safeResponsePreview(responseText) ? ` Response: ${safeResponsePreview(responseText)}` : ''}`);
+    }
+    const responseTruncated = responseText.length > MAX_TALLY_RESPONSE_CHARS;
+    diagnostic.responseTruncated = responseTruncated;
+    if (responseTruncated) {
+      parsed.ok = false;
+      parsed.summary.response_truncated = true;
+      parsed.errors.push(`TallyPrime's raw response exceeded ${MAX_TALLY_RESPONSE_CHARS} characters and was truncated; check the Purchase Register before retrying.`);
+    }
+    return {
+      ...parsed,
+      response: responseText.slice(0, MAX_TALLY_RESPONSE_CHARS),
+      diagnostic,
+      ...(responseTruncated ? { responseTruncated: true } : {}),
+    };
+  } catch (error) {
+    diagnostic.connectionStatus = diagnostic.httpStatus == null ? 'FAILED' : 'CONNECTED';
+    diagnostic.responseReceivedAt = new Date().toISOString();
+    if (error && typeof error === 'object') error.tallyDiagnostic = diagnostic;
+    throw error;
+  }
 }
 
 function quantityWithUnit(value, unit) {
@@ -1051,6 +1072,22 @@ function makeResult(job, outcome) {
     tally_response: outcome.response ?? null,
     ...(outcome.summary ? { tally_import_summary: outcome.summary } : {}),
     ...(outcome.responseTruncated ? { tally_response_truncated: true } : {}),
+    ...(outcome.diagnostic ? {
+      tally_diagnostic: {
+        tally_host: outcome.diagnostic.host,
+        tally_port: outcome.diagnostic.port,
+        connection_status: outcome.diagnostic.connectionStatus,
+        request_started_at: outcome.diagnostic.requestStartedAt,
+        response_received_at: outcome.diagnostic.responseReceivedAt,
+        http_status: outcome.diagnostic.httpStatus,
+        request_payload: outcome.diagnostic.requestPayload,
+        request_format: job.mode,
+        target_company: job.tally_company ?? null,
+        bridge_active_company: job.bridge_active_company ?? null,
+        bridge_version: job.bridge_version ?? null,
+        response_truncated: outcome.diagnostic.responseTruncated,
+      },
+    } : {}),
     error_message: outcome.ok ? null : (outcome.errors || ['TallyPrime did not confirm the purchase.']).join('; ').slice(0, 2000),
     ...(masterResult ? { master_resolution: { ...masterResult, purchase_id: job.purchase_id, idempotency_key: job.idempotency_key } } : {}),
     ...(outcome.createdMaster ? { master_created: outcome.createdMaster } : {}),

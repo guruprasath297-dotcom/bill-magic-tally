@@ -33,3 +33,4 @@
 - Invoice matching uses exact Tally matches as defaults and fuzzy matches only as review suggestions; chosen Tally names persist on existing products and suppliers; why: accounting mappings must remain user-confirmed and reusable.
 - Tally company changes use a privileged operation that blocks while purchases or master syncs are pending, hides the previous company's masters, and queues a full refresh; why: confirmed bills must not be redirected into a different Tally company.
 - Purchase bills save the exact active Sundry Creditors Ledger from the selected completed Tally snapshot and post against that name; local supplier links are optional and never auto-created, why: Tally remains the supplier source of truth.
+- Per-attempt Tally import diagnostics live in `tally_purchase_sync_diagnostics`; RLS allows company members to read while only trusted Bridge code writes, because raw voucher details are private financial data.

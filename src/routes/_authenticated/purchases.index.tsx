@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatINR, useMembership } from "@/lib/company";
 import { APP_NAME } from "@/lib/app-config";
+import { TALLY_SYNC_DIAGNOSTIC_LABELS, type TallySyncDiagnosticStatus } from "@/lib/tally/sync-diagnostics";
 
 export const Route = createFileRoute("/_authenticated/purchases/")({
   head: () => ({
@@ -80,7 +81,20 @@ function Purchases() {
       if (f.tally !== ALL) q = q.eq("tally_status", f.tally);
       const { data, error, count } = await q;
       if (error) throw error;
-      return { rows: data ?? [], count: count ?? 0 };
+      const pageRows = data ?? [];
+      const purchaseIds = pageRows.map((purchase) => purchase.id);
+      const diagnostics = purchaseIds.length
+        ? await supabase.from("tally_purchase_sync_diagnostics").select("purchase_id, status, attempt_number").in("purchase_id", purchaseIds).order("attempt_number", { ascending: false })
+        : { data: [], error: null };
+      if (diagnostics.error) throw diagnostics.error;
+      const latestStatusByPurchase = new Map<string, string>();
+      for (const diagnostic of diagnostics.data ?? []) {
+        if (!latestStatusByPurchase.has(diagnostic.purchase_id)) latestStatusByPurchase.set(diagnostic.purchase_id, diagnostic.status);
+      }
+      return {
+        rows: pageRows.map((purchase) => ({ ...purchase, diagnosticStatus: latestStatusByPurchase.get(purchase.id) ?? null })),
+        count: count ?? 0,
+      };
     },
   });
   const rows = data?.rows ?? [];
@@ -130,7 +144,7 @@ function Purchases() {
                     <TableCell className="text-right tabular-nums">{(p.purchase_items as unknown as { count: number }[])?.[0]?.count ?? 0}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatINR(Number(p.grand_total))}</TableCell>
                     <TableCell><Badge variant={p.status === "CONFIRMED" ? "default" : p.status === "AI_PROCESSING_FAILED" || p.status === "CANCELLED" ? "destructive" : "secondary"}>{p.status.replace(/_/g, " ")}</Badge></TableCell>
-                    <TableCell><Badge variant="outline">{tallyLabel(p.tally_status)}</Badge></TableCell>
+                    <TableCell><Badge variant="outline">{["READY", "SYNCING"].includes(p.tally_status) ? tallyLabel(p.tally_status) : p.diagnosticStatus ? TALLY_SYNC_DIAGNOSTIC_LABELS[p.diagnosticStatus as TallySyncDiagnosticStatus] : tallyLabel(p.tally_status)}</Badge></TableCell>
                     <TableCell className="whitespace-nowrap text-right">
                       <Button size="sm" variant="ghost" onClick={go}>View</Button>
                       {canWrite && EDITABLE.includes(p.status) && <Button size="sm" variant="ghost" onClick={go}>Edit</Button>}

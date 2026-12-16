@@ -13,6 +13,7 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 - When Tally reports a missing Stock Item or Ledger, the bridge returns a structured “not found” result and leaves the purchase waiting in PurchaseFlow. It never creates a master on its own.
 - A master is created only after an authorized user approves it in PurchaseFlow and supplies the required group/unit details. The Bridge first checks for an exact existing master, validates Tally’s import reply, verifies the created master, and only then retries the original purchase once with the same idempotency reference.
 - During bill review, the Bridge also processes separately approved Supplier Ledger and Stock Item requests. It verifies the result before the item can be selected and before PurchaseFlow allows the purchase to be confirmed.
+- Version 1.2.1 reports each purchase import's exact outgoing payload, local Tally host/port, selected company, HTTP status, response timing, raw Tally reply and parsed counters. Unexplained exceptions remain **Verification Required**; check Tally's Purchase Register before any retry.
 
 ## Setup
 

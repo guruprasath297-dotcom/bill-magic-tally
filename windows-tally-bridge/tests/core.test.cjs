@@ -271,3 +271,35 @@ test('the purchase Bridge returns the full Tally response and exception summary 
   assert.equal(result.summary.exceptions, 1);
   assert.match(result.errors.join(' '), /EXCEPTIONS=1/);
 });
+
+test('purchase result includes exact outgoing payload, local target, HTTP status and timestamps', async () => {
+  const raw = '<RESPONSE><STATUS>1</STATUS><CREATED>1</CREATED><ALTERED>0</ALTERED><DELETED>0</DELETED><LASTVCHID>PV-25</LASTVCHID><ERRORS>0</ERRORS></RESPONSE>';
+  const job = { purchase_id: 'purchase-id', idempotency_key: 'company:purchase-id', attempt_number: 3, mode: 'XML', port: 9123, tally_company: 'Sample Traders', bridge_active_company: 'Sample Traders', bridge_version: '1.2.1', payload: '<ENVELOPE><VOUCHER>exact</VOUCHER></ENVELOPE>' };
+  const outcome = await processPurchaseWithStockRecovery(job, async (url) => {
+    assert.equal(url, 'http://127.0.0.1:9123');
+    return mockResponse(200, raw);
+  });
+  const result = makeResult(job, outcome);
+
+  assert.equal(result.tally_diagnostic.tally_host, '127.0.0.1');
+  assert.equal(result.tally_diagnostic.tally_port, 9123);
+  assert.equal(result.tally_diagnostic.request_payload, job.payload);
+  assert.equal(result.tally_diagnostic.http_status, 200);
+  assert.equal(result.tally_diagnostic.request_format, 'XML');
+  assert.equal(result.tally_diagnostic.target_company, 'Sample Traders');
+  assert.equal(result.tally_diagnostic.bridge_active_company, 'Sample Traders');
+  assert.equal(result.tally_diagnostic.bridge_version, '1.2.1');
+  assert.ok(result.tally_diagnostic.request_started_at);
+  assert.ok(result.tally_diagnostic.response_received_at);
+});
+
+test('purchase result records a failed local Tally connection without inventing an HTTP status', async () => {
+  const job = { purchase_id: 'purchase-id', idempotency_key: 'company:purchase-id', mode: 'XML', port: 9000, payload: '<ENVELOPE />' };
+  const outcome = await processPurchaseWithStockRecovery(job, async () => { throw new Error('connect ECONNREFUSED'); });
+  const result = makeResult(job, outcome);
+
+  assert.equal(result.result, 'FAILED');
+  assert.equal(result.tally_diagnostic.connection_status, 'FAILED');
+  assert.equal(result.tally_diagnostic.http_status, null);
+  assert.equal(result.tally_diagnostic.request_payload, job.payload);
+});
