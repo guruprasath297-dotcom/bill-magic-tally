@@ -27,3 +27,4 @@
 - [x] Diagnose invoice 6097/26-27: Tally returned EXCEPTIONS=1 with no STATUS or LINEERROR; exact cause remains unconfirmed because the old Bridge did not retain the XML request or HTTP status
 - [ ] Apply the user's Purchase A/C selection as the selected Tally company's purchase-ledger mapping
 - [ ] Check whether invoice 6097/26-27 exists in Tally's Purchase Register; it is now cancelled in PurchaseFlow, so do not retry. Publish and verify a future live sync using Bridge 1.2.1 on the Windows PC.
+- [ ] Inspect the locally captured failed STOCK_ITEM export request/reply, then correct only the confirmed parser or count issue and verify the full export on the Office PC.

@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('bridge', {
   start: () => ipcRenderer.invoke('bridge:start'),
   stop: () => ipcRenderer.invoke('bridge:stop'),
   getStatus: () => ipcRenderer.invoke('bridge:status'),
+  openDiagnosticsFolder: () => ipcRenderer.invoke('diagnostics:open-folder'),
   onEvent: (callback) => {
     const listener = (_event, message) => callback(message);
     ipcRenderer.on('bridge:event', listener);

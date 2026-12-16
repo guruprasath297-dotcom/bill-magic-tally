@@ -62,6 +62,7 @@ input:focus { border-color: var(--blue); box-shadow: 0 0 0 2px #3b82f633; }
 .run-controls { display: flex; gap: 8px; }
 .activity-section { padding: 22px 0 0; }
 .activity-heading { margin-bottom: 12px; }
+.activity-actions { display: flex; align-items: center; gap: 8px; }
 .icon-button { width: 31px; height: 31px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-raised); color: var(--muted); cursor: pointer; }
 .icon-button:hover { color: var(--text); }
 .activity-list { display: flex; flex-direction: column; gap: 0; height: 245px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-inset); }

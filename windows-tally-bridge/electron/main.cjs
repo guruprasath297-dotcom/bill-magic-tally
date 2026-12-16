@@ -1,9 +1,10 @@
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, safeStorage, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { normalizeAutoStartPreference, normalizeServerUrl, normalizeTallyPort, checkTallyConnection, processApprovedMasterAction, processPurchaseWithStockRecovery, synchronizeTallyMasters, makeResult, newRequestId } = require('./core.cjs');
+const { writeMasterExportDiagnostic } = require('./master-diagnostics.cjs');
 
-const BRIDGE_VERSION = '1.2.1';
+const BRIDGE_VERSION = '1.2.2';
 const HEARTBEAT_MS = 45_000;
 const POLL_MS = 7_000;
 const MASTER_SYNC_POLL_MS = 30_000;
@@ -21,6 +22,7 @@ let isQuitting = false;
 
 const configPath = () => path.join(app.getPath('userData'), 'settings.json');
 const statePath = () => path.join(app.getPath('userData'), 'pending-sync.json');
+const diagnosticsPath = () => path.join(app.getPath('userData'), 'diagnostics');
 const sendEvent = (kind, message, extra = {}) => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('bridge:event', { kind, message, at: new Date().toISOString(), ...extra });
 };
@@ -30,6 +32,20 @@ async function atomicJsonWrite(file, value) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600 });
   await fs.rename(temp, file);
+}
+
+async function saveMasterExportDiagnostic(diagnostic) {
+  try {
+    await writeMasterExportDiagnostic(diagnosticsPath(), diagnostic);
+    const message = diagnostic.stage === 'ROW_COUNT_MISMATCH'
+      ? 'Saved the complete rejected Stock Item XML request and reply on this PC.'
+      : diagnostic.stage === 'XML_INVALID'
+        ? 'Saved the malformed Stock Item XML and parser location on this PC.'
+        : 'Saved a local Stock Item XML count diagnostic.';
+    sendEvent('info', `${message} Choose “Open diagnostics folder” to review it.`);
+  } catch (error) {
+    sendEvent('error', `Could not save the local Tally XML diagnostic: ${error instanceof Error ? error.message : 'file write failed'}.`);
+  }
 }
 
 async function readConfig() {
@@ -158,6 +174,7 @@ async function processMasterSync(config, job) {
       globalThis.fetch,
       (event) => apiRequest(config, '/api/public/tally-bridge/master-sync', { method: 'POST', body: JSON.stringify(event) }),
       (message) => sendEvent('info', message),
+      (diagnostic) => saveMasterExportDiagnostic(diagnostic),
     );
     const total = Object.values(result.counts).reduce((sum, count) => sum + count, 0);
     sendEvent('success', `Tally master refresh completed for ${job.company}: ${total} records received, ${result.recordsSaved} new records saved, ${result.recordsUpdated} existing records updated.`);
@@ -328,6 +345,13 @@ ipcMain.handle('config:save', async (_event, incoming) => {
 ipcMain.handle('bridge:start', startBridge);
 ipcMain.handle('bridge:stop', stopBridge);
 ipcMain.handle('bridge:status', async () => ({ running }));
+ipcMain.handle('diagnostics:open-folder', async () => {
+  const directory = diagnosticsPath();
+  await fs.mkdir(directory, { recursive: true });
+  const error = await shell.openPath(directory);
+  if (error) throw new Error(error);
+  return { opened: true };
+});
 
 app.whenReady().then(async () => {
   createTray();

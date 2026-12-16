@@ -88,6 +88,13 @@ startButton.addEventListener('click', async () => {
 });
 stopButton.addEventListener('click', async () => { await window.bridge.stop(); setRunning(false); });
 document.querySelector('#clear-log').addEventListener('click', () => { events = []; addEvent({ kind: 'info', message: 'Activity cleared.', at: new Date().toISOString() }); });
+document.querySelector('#open-diagnostics').addEventListener('click', async () => {
+  try {
+    await window.bridge.openDiagnosticsFolder();
+  } catch (error) {
+    addEvent({ kind: 'error', message: error.message || 'Could not open the diagnostics folder.', at: new Date().toISOString() });
+  }
+});
 
 window.bridge.getConfig().then((config) => {
   serverInput.value = config.serverUrl;

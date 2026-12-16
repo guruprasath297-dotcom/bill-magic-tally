@@ -56,6 +56,128 @@ test('an HTTP 200 with no STATUS and no actual master rows is not a successful e
   await assert.rejects(() => readTallyMasterSet(9000, 'STOCK_ITEM', 'Thamarai Traders', 0, async () => mockResponse(body)), /HTTP 200; STATUS=missing; ERRORS=0; parsed 0\/0 STOCK ITEM rows/);
 });
 
+test('an incomplete Stock Item export saves the exact XML and locates a paired record without a name', async () => {
+  const body = '<ENVELOPE>\n<BODY>\n<DATA>\n<STOCKITEM>\n<GUID>missing-name</GUID>\n</STOCKITEM>\n</DATA>\n</BODY>\n</ENVELOPE>';
+  let diagnostic;
+
+  await assert.rejects(() => readTallyMasterSet(
+    9000,
+    'STOCK_ITEM',
+    'Thamarai Traders',
+    0,
+    async () => mockResponse(body),
+    async (captured) => { diagnostic = captured; },
+  ), /parsed 0\/1 STOCK ITEM rows/);
+
+  assert.equal(diagnostic?.response.body, body);
+  assert.equal(diagnostic?.request.method, 'POST');
+  assert.equal(diagnostic?.request.headers['content-type'], 'text/xml; charset=utf-8');
+  assert.equal(diagnostic?.counts.raw_regex_start_tag_count, 1);
+  assert.equal(diagnostic?.counts.xml_start_element_count, 1);
+  assert.equal(diagnostic?.counts.paired_element_count, 1);
+  assert.equal(diagnostic?.counts.parsed_row_count, 0);
+  assert.deepEqual(diagnostic?.counts.skipped_records.map(({ record_index, line, column }) => ({ record_index, line, column })), [
+    { record_index: 1, line: 4, column: 1 },
+  ]);
+  assert.equal(diagnostic?.counts.unmatched_start_tags.length, 0);
+});
+
+test('Stock Item XML counting ignores tag-shaped text in comments and saves the counter discrepancy', async () => {
+  const body = '<ENVELOPE>\n<BODY><DATA>\n<!-- <STOCKITEM NAME="not-a-record"> -->\n<STOCKITEM NAME="Rice"><NAME>Rice</NAME></STOCKITEM>\n</DATA></BODY>\n</ENVELOPE>';
+  let diagnostic;
+
+  const result = await readTallyMasterSet(
+    9000,
+    'STOCK_ITEM',
+    'Thamarai Traders',
+    0,
+    async () => mockResponse(body),
+    async (captured) => { diagnostic = captured; },
+  );
+
+  assert.equal(result.records.length, 1);
+  assert.equal(result.records[0]?.name, 'Rice');
+  assert.equal(diagnostic?.stage, 'RAW_COUNTER_DISAGREEMENT');
+  assert.equal(diagnostic?.counts.raw_regex_start_tag_count, 2);
+  assert.equal(diagnostic?.counts.xml_start_element_count, 1);
+  assert.equal(diagnostic?.counts.paired_element_count, 1);
+  assert.equal(diagnostic?.counts.parsed_row_count, 1);
+  assert.equal(diagnostic?.counts.non_element_tag_matches.length, 1);
+  assert.equal(diagnostic?.counts.non_element_tag_matches[0]?.line, 3);
+  assert.equal(diagnostic?.response.body, body);
+});
+
+test('Ledger extraction ignores tag-shaped text in XML comments too', () => {
+  const body = '<ENVELOPE><BODY><DATA><!-- <LEDGER NAME="not-a-ledger"> --><LEDGER NAME="Supplier"><NAME>Supplier</NAME><PARENT>Sundry Creditors</PARENT></LEDGER></DATA></BODY></ENVELOPE>';
+  const rows = extractMasterRows(body, 'LEDGER');
+  assert.deepEqual(rows.map((row) => row.name), ['Supplier']);
+});
+
+test('namespace-prefixed Stock Items count as XML records and cannot be silently omitted', async () => {
+  const body = '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><STOCKITEM NAME="Rice"><NAME>Rice</NAME></STOCKITEM><T:STOCKITEM xmlns:T="urn:tally" NAME="Flour"><T:NAME>Flour</T:NAME></T:STOCKITEM></DATA></BODY></ENVELOPE>';
+  let diagnostic;
+
+  await assert.rejects(() => readTallyMasterSet(
+    9000,
+    'STOCK_ITEM',
+    'Thamarai Traders',
+    0,
+    async () => mockResponse(body),
+    async (captured) => { diagnostic = captured; },
+  ), /parsed 1\/2 STOCK ITEM rows/);
+
+  assert.equal(diagnostic?.counts.xml_start_element_count, 2);
+  assert.equal(diagnostic?.counts.unprefixed_start_element_count, 1);
+  assert.equal(diagnostic?.counts.parsed_row_count, 1);
+  assert.equal(diagnostic?.counts.namespace_prefixed_start_tags[0]?.qualified_name, 'T:STOCKITEM');
+  assert.equal(diagnostic?.counts.unmatched_start_tags[0]?.record_index, 2);
+});
+
+test('namespace-prefixed Ledgers also fail closed instead of disappearing from a full snapshot', async () => {
+  const body = '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><LEDGER NAME="Supplier One"><NAME>Supplier One</NAME></LEDGER><T:LEDGER xmlns:T="urn:tally" NAME="Supplier Two"><T:NAME>Supplier Two</T:NAME></T:LEDGER></DATA></BODY></ENVELOPE>';
+
+  await assert.rejects(() => readTallyMasterSet(
+    9000,
+    'LEDGER',
+    'Thamarai Traders',
+    0,
+    async () => mockResponse(body),
+  ), /parsed 1\/2 LEDGER rows/);
+});
+
+test('Ledger-shaped CDATA cannot substitute for an unpaired real Ledger element', async () => {
+  const body = '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><![CDATA[<LEDGER NAME="fake">]]><LEDGER NAME="Supplier"><NAME>Supplier</NAME></LEDGER></DATA></BODY></ENVELOPE>';
+
+  await assert.rejects(() => readTallyMasterSet(
+    9000,
+    'LEDGER',
+    'Thamarai Traders',
+    0,
+    async () => mockResponse(body),
+  ), /incomplete LEDGER export/);
+});
+
+test('malformed Stock Item XML is captured with parser error and source line/column', async () => {
+  const body = '<ENVELOPE>\n<BODY>\n<DATA>\n<STOCKITEM NAME="Rice">\n</LEDGER>\n</DATA>\n</BODY>\n</ENVELOPE>';
+  let diagnostic;
+
+  await assert.rejects(() => readTallyMasterSet(
+    9000,
+    'STOCK_ITEM',
+    'Thamarai Traders',
+    0,
+    async () => mockResponse(body),
+    async (captured) => { diagnostic = captured; },
+  ), /malformed XML/);
+
+  assert.equal(diagnostic?.stage, 'XML_INVALID');
+  assert.equal(diagnostic?.response.body, body);
+  assert.match(diagnostic?.xml_validation.error, /malformed XML/);
+  assert.equal(diagnostic?.xml_validation.line, 5);
+  assert.equal(diagnostic?.xml_validation.column, 1);
+  assert.equal(diagnostic?.counts.unmatched_start_tags[0]?.record_index, 1);
+});
+
 test('stock and ledger XML parsing retains stable GUIDs, alteration IDs, GST, HSN and group data', () => {
   const stock = extractMasterRows(response('STOCKITEM', 'Rice &amp; Flour', '<GUID>item-guid</GUID><ALTERID>12</ALTERID><BASEUNITS>Kg</BASEUNITS><PARENT>Staples</PARENT><HSNCODE>1006</HSNCODE><GSTRATE>5</GSTRATE><GSTRATE>5</GSTRATE><DESCRIPTION.LIST><DESCRIPTION>Fine rice</DESCRIPTION></DESCRIPTION.LIST>'), 'STOCK_ITEM');
   const ledger = extractMasterRows(response('LEDGER', 'Supplier One', '<GUID>ledger-guid</GUID><ALTERID>25</ALTERID><PARENT>Sundry Creditors</PARENT><PARTYGSTIN>29ABCDE1234F1Z5</PARTYGSTIN>'), 'LEDGER');
@@ -106,6 +228,26 @@ test('an unsuccessful master export aborts before completion', async () => {
   ), /did not confirm the STOCK ITEM export/);
   assert.equal(events.some((event) => event.event === 'complete'), false);
   assert.equal(events.some((event) => event.event === 'type_failed' && event.master_type === 'STOCK_ITEM'), true);
+});
+
+test('an incomplete Stock Item export sends no batch or completion event and does not upload raw XML', async () => {
+  const body = '<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><STOCKITEM NAME="Rice"><NAME>Rice</NAME></STOCKITEM><STOCKITEM><GUID>unnamed</GUID></STOCKITEM></DATA></BODY></ENVELOPE>';
+  const cloudEvents = [];
+  let localDiagnostic;
+
+  await assert.rejects(() => synchronizeTallyMasters(
+    { id: 'run-incomplete-stock', sync_mode: 'FULL', since_alter_id: 0, company: 'Thamarai Traders', port: 9000 },
+    async () => mockResponse(body),
+    async (event) => { cloudEvents.push(event); },
+    () => {},
+    async (diagnostic) => { localDiagnostic = diagnostic; },
+  ), /parsed 1\/2 STOCK ITEM rows/);
+
+  assert.equal(localDiagnostic?.response.body, body);
+  assert.equal(cloudEvents.some((event) => event.event === 'batch'), false);
+  assert.equal(cloudEvents.some((event) => event.event === 'complete'), false);
+  assert.equal(cloudEvents.some((event) => event.event === 'type_failed'), true);
+  assert.equal(JSON.stringify(cloudEvents).includes('<ENVELOPE>'), false);
 });
 
 test('HTTP 200 with STATUS 0 and parseable rows is not accepted as a successful export', async () => {

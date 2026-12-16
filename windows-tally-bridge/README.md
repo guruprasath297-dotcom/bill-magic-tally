@@ -14,6 +14,7 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 - A master is created only after an authorized user approves it in PurchaseFlow and supplies the required group/unit details. The Bridge first checks for an exact existing master, validates Tally’s import reply, verifies the created master, and only then retries the original purchase once with the same idempotency reference.
 - During bill review, the Bridge also processes separately approved Supplier Ledger and Stock Item requests. It verifies the result before the item can be selected and before PurchaseFlow allows the purchase to be confirmed.
 - Version 1.2.1 reports each purchase import's exact outgoing payload, local Tally host/port, selected company, HTTP status, response timing, raw Tally reply and parsed counters. Unexplained exceptions remain **Verification Required**; check Tally's Purchase Register before any retry.
+- Version 1.2.2 counts real XML elements (not comment text), detects namespace-prefixed master records, and saves the complete request and response locally when counts differ, a record is not parsed, or Stock Item XML is malformed. The summary includes XML token counts, parser errors, and unpaired or unnamed record locations; these diagnostic files are not uploaded to PurchaseFlow.
 
 ## Setup
 
@@ -28,6 +29,8 @@ The bridge runs on the same Windows PC as TallyPrime. It checks in to PurchaseFl
 If an import needs a missing Ledger or Stock Item after review, open the purchase in PurchaseFlow and choose an existing master or explicitly approve a new one. The Bridge never creates masters from a Tally error alone. Tally rejection details remain visible, the purchase stays pending for resolution, and a purchase is never reported successful just because the network request returned HTTP 200.
 
 The bridge reports distinct local check outcomes including **CONNECTED**, **TALLY_ERROR**, **HTTP_ERROR**, **INVALID_RESPONSE**, and **CONNECTION_FAILED**. The configured PurchaseFlow port is used; `9000` is only the default when no port is configured.
+
+If a Stock Item export is rejected as incomplete, choose **Open diagnostics folder** in the Bridge. The latest request, complete Tally response, and record-count/location summary are saved under the Bridge's local diagnostics folder. Share those files only with a trusted reviewer; they contain the company's Tally master data.
 
 ## Security and operation
 

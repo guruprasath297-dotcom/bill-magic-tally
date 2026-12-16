@@ -38,50 +38,59 @@ function safeResponsePreview(body) {
 }
 
 function xmlDocumentInfo(body) {
-  const text = String(body ?? '').replace(/^\uFEFF/, '').trim();
-  if (!text) return { valid: false, error: 'TallyPrime returned an empty response.' };
+  const rawText = String(body ?? '');
+  const withoutBom = rawText.replace(/^\uFEFF/, '');
+  const sourceOffset = (offset) => offset + (rawText.length - withoutBom.length) + (withoutBom.length - withoutBom.trimStart().length);
+  const text = withoutBom.trim();
+  if (!text) return { valid: false, error: 'TallyPrime returned an empty response.', offset: 0 };
 
   const tokenPattern = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<\/?[A-Za-z_][\w.:-]*(?:\s+[^<>]*)?\s*\/?>/g;
   const stack = [];
   let root = null;
+  let rootOffset = 0;
   let rootCount = 0;
   let cursor = 0;
   let match;
 
   while ((match = tokenPattern.exec(text)) !== null) {
     const gap = text.slice(cursor, match.index);
-    if (/[<>]/.test(gap) || (!stack.length && gap.trim())) return { valid: false, error: 'TallyPrime returned malformed XML.' };
+    if (/[<>]/.test(gap) || (!stack.length && gap.trim())) {
+      const malformedOffset = gap.search(/[<>]/);
+      const textOffset = gap.search(/\S/);
+      return { valid: false, error: 'TallyPrime returned malformed XML.', offset: sourceOffset(cursor + (malformedOffset >= 0 ? malformedOffset : textOffset)) };
+    }
     const token = match[0];
     cursor = tokenPattern.lastIndex;
 
     if (token.startsWith('<!--') || token.startsWith('<?') || token.startsWith('<!DOCTYPE')) continue;
     if (token.startsWith('<![CDATA[')) {
-      if (!stack.length) return { valid: false, error: 'TallyPrime returned malformed XML.' };
+      if (!stack.length) return { valid: false, error: 'TallyPrime returned malformed XML.', offset: sourceOffset(match.index) };
       continue;
     }
 
     const closing = token.match(/^<\/([A-Za-z_][\w.:-]*)\s*>$/);
     if (closing) {
-      if (stack.pop() !== closing[1]) return { valid: false, error: 'TallyPrime returned malformed XML.' };
+      if (stack.pop()?.name !== closing[1]) return { valid: false, error: 'TallyPrime returned malformed XML.', offset: sourceOffset(match.index) };
       continue;
     }
 
     const opening = token.match(/^<([A-Za-z_][\w.:-]*)(?:\s+[^<>]*)?\s*\/?>$/);
-    if (!opening) return { valid: false, error: 'TallyPrime returned malformed XML.' };
+    if (!opening) return { valid: false, error: 'TallyPrime returned malformed XML.', offset: sourceOffset(match.index) };
     if (!stack.length) {
       root = opening[1];
+      rootOffset = sourceOffset(match.index);
       rootCount += 1;
     }
-    if (!/\/\s*>$/.test(token)) stack.push(opening[1]);
+    if (!/\/\s*>$/.test(token)) stack.push({ name: opening[1], offset: sourceOffset(match.index) });
   }
 
   const tail = text.slice(cursor);
   if (/[<>]/.test(tail) || (!stack.length && tail.trim()) || stack.length || rootCount !== 1) {
-    return { valid: false, error: 'TallyPrime returned malformed XML.' };
+    return { valid: false, error: 'TallyPrime returned malformed XML.', offset: stack[stack.length - 1]?.offset ?? sourceOffset(cursor) };
   }
 
   if (!root || !['ENVELOPE', 'RESPONSE'].includes(root.toUpperCase())) {
-    return { valid: false, error: 'TallyPrime returned an unexpected XML response.' };
+    return { valid: false, error: 'TallyPrime returned an unexpected XML response.', offset: rootOffset };
   }
 
   return { valid: true, root };
@@ -145,6 +154,10 @@ function decodeXmlText(value) {
       return Number.isFinite(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : entity;
     })
     .replace(/&amp;/gi, '&');
+}
+
+function maskXmlComments(body) {
+  return String(body ?? '').replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\r\n]/g, ' '));
 }
 
 function extractLineErrors(body) {
@@ -336,7 +349,7 @@ function extractStockGstRate(contents) {
 function extractStockItems(body) {
   const items = [];
   const entries = /<STOCKITEM\b([^>]*)>([\s\S]*?)<\/STOCKITEM\s*>/gi;
-  for (const match of String(body ?? '').matchAll(entries)) {
+  for (const match of maskXmlComments(body).matchAll(entries)) {
     const attributes = match[1];
     const contents = match[2];
     const attributeName = attributes.match(/\bNAME\s*=\s*(["'])(.*?)\1/i)?.[2];
@@ -377,7 +390,7 @@ function extractEntityNames(body, tagName) {
 function extractLedgers(body) {
   const ledgers = [];
   const entries = /<LEDGER\b([^>]*)>([\s\S]*?)<\/LEDGER\s*>/gi;
-  for (const match of String(body ?? '').matchAll(entries)) {
+  for (const match of maskXmlComments(body).matchAll(entries)) {
     const attributeName = match[1].match(/\bNAME\s*=\s*(["'])(.*?)\1/i)?.[2];
     const contents = match[2];
     const elementName = xmlTagValue(contents, 'NAME');
@@ -393,13 +406,24 @@ function extractLedgers(body) {
 }
 
 async function postXml(port, body, fetchImpl, timeoutMs = 15_000) {
-  const response = await fetchImpl(`http://127.0.0.1:${port}`, {
+  const url = `http://127.0.0.1:${port}`;
+  const headers = { 'content-type': 'text/xml; charset=utf-8', accept: 'application/xml, text/xml' };
+  const requestStartedAt = new Date().toISOString();
+  const response = await fetchImpl(url, {
     method: 'POST',
-    headers: { 'content-type': 'text/xml; charset=utf-8', accept: 'application/xml, text/xml' },
+    headers,
     body,
     signal: AbortSignal.timeout(timeoutMs),
   });
-  return { ok: response.ok, status: response.status, text: await response.text() };
+  const text = await response.text();
+  return {
+    ok: response.ok,
+    status: response.status,
+    text,
+    request: { url, method: 'POST', headers, body, startedAt: requestStartedAt },
+    responseReceivedAt: new Date().toISOString(),
+    responseContentType: response.headers?.get?.('content-type') ?? null,
+  };
 }
 
 async function readTallyMasters(port, masterType, tallyCompany, fetchImpl) {
@@ -443,7 +467,7 @@ function extractMasterRows(body, masterType) {
   if (!spec) throw new Error(`Unsupported Tally master type: ${masterType}`);
   const entries = new RegExp(`<${spec.xmlTag}\\b([^>]*)>([\\s\\S]*?)<\\/${spec.xmlTag}\\s*>`, 'gi');
   const rows = [];
-  for (const match of String(body ?? '').matchAll(entries)) {
+  for (const match of maskXmlComments(body).matchAll(entries)) {
     const attributes = match[1];
     const contents = match[2];
     const attributeName = attributes.match(/\bNAME\s*=\s*(["'])(.*?)\1/i)?.[2];
@@ -471,15 +495,179 @@ function extractMasterRows(body, masterType) {
 function countMasterXmlRows(body, masterType) {
   const spec = MASTER_SYNC_TYPES.find((item) => item.type === masterType);
   if (!spec) throw new Error(`Unsupported Tally master type: ${masterType}`);
-  return [...String(body ?? '').matchAll(new RegExp(`<${spec.xmlTag}\\b`, 'gi'))].length;
+  const tokenPattern = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<\/?[A-Za-z_][\w.:-]*(?:\s+[^<>]*)?\s*\/?>/g;
+  let count = 0;
+  for (const match of String(body ?? '').matchAll(tokenPattern)) {
+    const qualifiedName = match[0].match(/^<([A-Za-z_][\w.:-]*)/)?.[1];
+    if (!qualifiedName) continue;
+    const localName = qualifiedName.split(':').at(-1);
+    if (localName?.toUpperCase() === spec.xmlTag.toUpperCase()) count += 1;
+  }
+  return count;
 }
 
-async function readTallyMasterSet(port, masterType, tallyCompany, sinceAlterId, fetchImpl = globalThis.fetch) {
+function createXmlLocationLookup(text) {
+  const lineStarts = [0];
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] === '\n') lineStarts.push(index + 1);
+  }
+  return (offset) => {
+    let low = 0;
+    let high = lineStarts.length;
+    while (low + 1 < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (lineStarts[middle] <= offset) low = middle;
+      else high = middle;
+    }
+    return { line: low + 1, column: offset - lineStarts[low] + 1 };
+  };
+}
+
+function inspectUnpairedMasterElements(body, masterType) {
+  const spec = MASTER_SYNC_TYPES.find((item) => item.type === masterType);
+  if (!spec) throw new Error(`Unsupported Tally master type: ${masterType}`);
+  const text = String(body ?? '');
+  const tokenPattern = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<\/?[A-Za-z_][\w.:-]*(?:\s+[^<>]*)?\s*\/?>/g;
+  const actualStartTags = [];
+  for (const match of text.matchAll(tokenPattern)) {
+    const qualifiedName = match[0].match(/^<([A-Za-z_][\w.:-]*)/)?.[1];
+    if (!qualifiedName || qualifiedName.split(':').at(-1)?.toUpperCase() !== spec.xmlTag.toUpperCase()) continue;
+    actualStartTags.push({
+      offset: match.index ?? 0,
+      namespacePrefixed: qualifiedName.includes(':'),
+      selfClosing: /\/\s*>$/.test(match[0]),
+    });
+  }
+  const parserPattern = new RegExp(`<${spec.xmlTag}\\b[^>]*>[\\s\\S]*?<\\/${spec.xmlTag}\\s*>`, 'gi');
+  const parserStartOffsets = new Set([...maskXmlComments(text).matchAll(parserPattern)].map((match) => match.index ?? 0));
+  return actualStartTags.filter((tag) => tag.namespacePrefixed || tag.selfClosing || !parserStartOffsets.has(tag.offset));
+}
+
+async function captureStockItemExportDiagnostic(onExportDiagnostic, diagnostic) {
+  try {
+    await onExportDiagnostic(diagnostic);
+  } catch {
+    // A local diagnostic write must not turn a rejected export into a successful one.
+  }
+}
+
+function inspectStockItemExport(body, parsedRowCount) {
+  const text = String(body ?? '');
+  const parserText = maskXmlComments(text);
+  const locate = createXmlLocationLookup(text);
+  const rawTagPattern = /<STOCKITEM\b/gi;
+  const rawTagMatches = [...text.matchAll(rawTagPattern)].map((match, index) => ({
+    offset: match.index ?? 0,
+    tag_match_index: index + 1,
+  }));
+  const tokenPattern = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<\/?[A-Za-z_][\w.:-]*(?:\s+[^<>]*)?\s*\/?>/g;
+  const xmlStartTags = [];
+  for (const match of text.matchAll(tokenPattern)) {
+    const token = match[0];
+    const qualifiedName = token.match(/^<([A-Za-z_][\w.:-]*)/)?.[1];
+    if (!qualifiedName || qualifiedName.split(':').at(-1)?.toUpperCase() !== 'STOCKITEM') continue;
+    const offset = match.index ?? 0;
+    xmlStartTags.push({
+      offset,
+      tag: token,
+      qualified_name: qualifiedName,
+      namespace_prefix: qualifiedName.includes(':') ? qualifiedName.split(':').slice(0, -1).join(':') : null,
+      self_closing: /\/\s*>$/.test(token),
+      ...locate(offset),
+    });
+  }
+
+  const xmlStartOffsets = new Map(xmlStartTags.map((tag, index) => [tag.offset, index + 1]));
+  const pairedStartOffsets = new Set();
+  const skippedRecords = [];
+  const pairedPattern = /<STOCKITEM\b([^>]*)>([\s\S]*?)<\/STOCKITEM\s*>/gi;
+  let pairedElementCount = 0;
+  for (const match of parserText.matchAll(pairedPattern)) {
+    pairedElementCount += 1;
+    const offset = match.index ?? 0;
+    pairedStartOffsets.add(offset);
+    const attributes = match[1];
+    const contents = match[2];
+    const attributeName = attributes.match(/\bNAME\s*=\s*(["'])(.*?)\1/i)?.[2];
+    const elementName = contents.match(/<NAME(?:\s[^>]*)?>([\s\S]*?)<\/NAME\s*>/i)?.[1];
+    const name = decodeXmlText(attributeName || elementName || '').trim();
+    if (!name) {
+      const location = locate(offset);
+      skippedRecords.push({
+        record_index: xmlStartOffsets.get(offset) ?? pairedElementCount,
+        ...location,
+        reason: 'Paired STOCKITEM element has no non-empty NAME attribute or NAME element.',
+        opening_tag: match[0].slice(0, match[0].indexOf('>') + 1).slice(0, 300),
+      });
+    }
+  }
+
+  const unmatchedStartTags = xmlStartTags.flatMap((tag, index) => pairedStartOffsets.has(tag.offset) && !tag.namespace_prefix && !tag.self_closing ? [] : [{
+    record_index: index + 1,
+    line: tag.line,
+    column: tag.column,
+    reason: tag.namespace_prefix
+      ? `Namespace-prefixed ${tag.qualified_name} is not recognized by the Bridge record parser.`
+      : tag.self_closing
+        ? 'Self-closing STOCKITEM tag is not paired by the Bridge parser.'
+        : 'STOCKITEM start tag is not paired with a closing tag by the Bridge parser.',
+    opening_tag: tag.tag.slice(0, 300),
+  }]);
+  const xmlStartOffsetsSet = new Set(xmlStartTags.filter((tag) => !tag.namespace_prefix).map((tag) => tag.offset));
+  const nonElementTagMatches = rawTagMatches.flatMap((match) => xmlStartOffsetsSet.has(match.offset) ? [] : [{
+    tag_match_index: match.tag_match_index,
+    ...locate(match.offset),
+    reason: 'The current raw-tag counter matched STOCKITEM-shaped text outside an XML element token.',
+    context: text.slice(Math.max(0, match.offset - 80), Math.min(text.length, match.offset + 220)),
+  }]);
+
+  return {
+    raw_regex_start_tag_count: rawTagMatches.length,
+    xml_start_element_count: xmlStartTags.length,
+    unprefixed_start_element_count: xmlStartTags.filter((tag) => !tag.namespace_prefix).length,
+    namespace_prefixed_start_tags: xmlStartTags.flatMap((tag, index) => !tag.namespace_prefix ? [] : [{
+      record_index: index + 1,
+      namespace_prefix: tag.namespace_prefix,
+      qualified_name: tag.qualified_name,
+      line: tag.line,
+      column: tag.column,
+      opening_tag: tag.tag.slice(0, 300),
+    }]),
+    paired_element_count: pairedElementCount,
+    parsed_row_count: parsedRowCount,
+    skipped_records: skippedRecords,
+    unmatched_start_tags: unmatchedStartTags,
+    non_element_tag_matches: nonElementTagMatches,
+  };
+}
+
+async function readTallyMasterSet(port, masterType, tallyCompany, sinceAlterId, fetchImpl = globalThis.fetch, onExportDiagnostic = () => {}) {
   const request = buildMasterCollectionRequest(masterType, tallyCompany, sinceAlterId);
   const response = await postXml(port, request, fetchImpl, 120_000);
   if (!response.ok) throw new Error(`TallyPrime ${masterType.replaceAll('_', ' ')} export returned HTTP ${response.status}.${safeResponsePreview(response.text) ? ` ${safeResponsePreview(response.text)}` : ''}`);
   const xml = xmlDocumentInfo(response.text);
-  if (!xml.valid) throw new Error(`${xml.error} Tally response: HTTP ${response.status}; XML validation failed; STATUS=${extractImportStatus(response.text) ?? 'missing'}.`);
+  if (!xml.valid) {
+    if (masterType === 'STOCK_ITEM') {
+      const location = createXmlLocationLookup(response.text)(xml.offset ?? 0);
+      await captureStockItemExportDiagnostic(onExportDiagnostic, {
+        captured_at: new Date().toISOString(),
+        master_type: masterType,
+        company: tallyCompany,
+        port,
+        stage: 'XML_INVALID',
+        xml_validation: { valid: false, error: xml.error, ...location },
+        counts: inspectStockItemExport(response.text, null),
+        request: response.request,
+        response: {
+          http_status: response.status,
+          content_type: response.responseContentType,
+          received_at: response.responseReceivedAt,
+          body: response.text,
+        },
+      });
+    }
+    throw new Error(`${xml.error} Tally response: HTTP ${response.status}; XML validation failed; STATUS=${extractImportStatus(response.text) ?? 'missing'}.`);
+  }
   const errors = extractLineErrors(response.text);
   if (errors.length) throw new Error(`TallyPrime ${masterType.replaceAll('_', ' ')} export failed: ${errors.join('; ')}`);
   const status = extractImportStatus(response.text);
@@ -488,7 +676,37 @@ async function readTallyMasterSet(port, masterType, tallyCompany, sinceAlterId, 
   const xmlRowCount = countMasterXmlRows(response.text, masterType);
   const evidence = `HTTP ${response.status}; STATUS=${status ?? 'missing'}; ERRORS=${errorCount}; parsed ${records.length}/${xmlRowCount} ${masterType.replaceAll('_', ' ')} rows`;
   if (errorCount > 0) throw new Error(`TallyPrime ${masterType.replaceAll('_', ' ')} export reported ${errorCount} error(s). ${evidence}.`);
-  if (records.length !== xmlRowCount) throw new Error(`TallyPrime returned an incomplete ${masterType.replaceAll('_', ' ')} export: some records could not be read. ${evidence}.`);
+  const stockAnalysis = masterType === 'STOCK_ITEM' ? inspectStockItemExport(response.text, records.length) : null;
+  const unpairedMasterElements = masterType === 'STOCK_ITEM'
+    ? stockAnalysis?.unmatched_start_tags ?? []
+    : inspectUnpairedMasterElements(response.text, masterType);
+  const unparsedRecords = records.length !== xmlRowCount || unpairedMasterElements.length > 0
+    || (!!stockAnalysis && stockAnalysis.skipped_records.length > 0);
+  const unparsedStockItem = !!stockAnalysis && (stockAnalysis.skipped_records.length > 0
+    || stockAnalysis.unmatched_start_tags.length > 0
+    || records.length !== xmlRowCount);
+  const counterDisagrees = !!stockAnalysis && stockAnalysis.raw_regex_start_tag_count !== stockAnalysis.xml_start_element_count;
+  if (masterType === 'STOCK_ITEM' && (unparsedStockItem || counterDisagrees)) {
+    await captureStockItemExportDiagnostic(onExportDiagnostic, {
+      captured_at: new Date().toISOString(),
+      master_type: masterType,
+      company: tallyCompany,
+      port,
+      stage: unparsedStockItem ? 'ROW_COUNT_MISMATCH' : 'RAW_COUNTER_DISAGREEMENT',
+      xml_validation: { valid: true, error: null, line: null, column: null },
+      counts: stockAnalysis,
+      request: response.request,
+      response: {
+        http_status: response.status,
+        content_type: response.responseContentType,
+        received_at: response.responseReceivedAt,
+        body: response.text,
+      },
+    });
+  }
+  if (unparsedRecords) {
+    throw new Error(`TallyPrime returned an incomplete ${masterType.replaceAll('_', ' ')} export: some records could not be read. ${evidence}.`);
+  }
   if (status !== '1' && !(status == null && records.length > 0)) {
     throw new Error(`TallyPrime did not confirm the ${masterType.replaceAll('_', ' ')} export. ${evidence}. No saved records were changed.`);
   }
@@ -496,7 +714,7 @@ async function readTallyMasterSet(port, masterType, tallyCompany, sinceAlterId, 
   return { records, maxAlterId, statusConfirmed: status === '1' };
 }
 
-async function synchronizeTallyMasters(job, fetchImpl, sendCloudEvent, onActivity = () => {}) {
+async function synchronizeTallyMasters(job, fetchImpl, sendCloudEvent, onActivity = () => {}, onExportDiagnostic = () => {}) {
   if (!job || !job.id || !['FULL', 'INCREMENTAL'].includes(job.sync_mode) || !job.company) {
     throw new Error('PurchaseFlow sent an incomplete Tally master synchronization request.');
   }
@@ -511,7 +729,7 @@ async function synchronizeTallyMasters(job, fetchImpl, sendCloudEvent, onActivit
     onActivity(`Reading ${spec.type.replaceAll('_', ' ').toLowerCase()} from ${job.company}.`);
     try {
       await sendCloudEvent({ event: 'type_start', run_id: job.id, master_type: spec.type });
-      const result = await readTallyMasterSet(port, spec.type, job.company, sinceAlterId, fetchImpl);
+      const result = await readTallyMasterSet(port, spec.type, job.company, sinceAlterId, fetchImpl, onExportDiagnostic);
       if (!result.statusConfirmed) onActivity(`${spec.type.replaceAll('_', ' ')} returned ${result.records.length} complete, parseable records without a STATUS field; validating record data instead of accepting HTTP alone.`);
       for (let offset = 0; offset < result.records.length; offset += 200) {
         const acknowledgement = await sendCloudEvent({ event: 'batch', run_id: job.id, master_type: spec.type, records: result.records.slice(offset, offset + 200) });
